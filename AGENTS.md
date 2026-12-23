@@ -8,7 +8,7 @@ An MCP server that reads a person's own bank accounts in Finland through Enable 
 - Add anything that pays, or prepares a payment, or asks for permission to.
 - Fetch on a schedule. Only a consent, a button or a person's question starts a fetch. An alarm may only go on with one that was cut short.
 - Say that the person is there (`Psu-` headers) unless they're at one of our pages, and never make up an address or a browser. `docs/enable-banking.md` says why an assistant's question doesn't count.
-- Put a real payment, name, number, key or id in code, tests, issues, commit messages or logs, or anything about what somebody's account showed besides how the bank's answers are built. Everything in `test/emulator` is invented.
+- Put a real payment, name, number, key or id in code, tests, issues, commit messages or logs, or anything about what somebody's account showed besides how the bank's answers are built. Everything in `test/emulator` is invented. The status texts don't tell what that account lacked either: write "whatever that account didn't have".
 - Give an assistant a tool that disconnects, deletes, or changes anything. That's done on our own pages, behind the PIN.
 - Say that something is unpaid, or that nothing is due. Say what was found, and that e-invoices waiting for approval can't be seen.
 - Serve several people from one server, take a company's accounts, or let the version for a computer be reached from another one.
@@ -20,8 +20,8 @@ An MCP server that reads a person's own bank accounts in Finland through Enable 
 
 Both versions share everything that isn't about where they run:
 
-- `src/bank`: `client.ts` is the only code that asks Enable Banking for something, and has all it can ask for. `app.ts` makes the keys and signs. `read.ts` picks what's needed from the answers, and `clean()` in it takes the danger out of texts that others wrote. `presence.ts`: what may be said about the person. `send.ts`: what a request is, sent by `http.ts` on a computer and `src/worker/fetch-once.ts` on Cloudflare.
-- `src/setup.ts`: registering, giving a consent, ending it. `src/pages.ts`: the pages for that, the same in both versions. `src/words.ts`: what they say, in both languages. `src/html.ts`: how they look.
+- `src/bank`: `client.ts` is the only code that asks Enable Banking for something, and has all it can ask for. `app.ts` reads the key from the file that Enable Banking's page saved, and signs. `read.ts` picks what's needed from the answers, and `clean()` in it takes the danger out of texts that others wrote. `kinds.ts`: the words and codes with which banks name kinds of payments, to tell them from a payee's name. `presence.ts`: what may be said about the person. `send.ts`: what a request is, sent by `http.ts` on a computer and `src/worker/fetch-once.ts` on Cloudflare.
+- `src/setup.ts`: registering, giving a consent, ending it. `src/pages.ts`: the pages for that, the same in both versions. `src/words.ts`: what they say, in both languages. `src/html.ts`: how they look. `src/form.ts`: reads their forms, and the file.
 - `src/sync.ts`: when a bank is asked, and the job that fetches, which is saved after each page. `src/merge.ts`: puts new payments together with the saved ones.
 - `src/store.ts`: what's saved, in SQLite, behind the small interface in `src/database.ts`. Synchronous everywhere, so nothing comes between an answer and saving it. Everything is sealed with `src/keys.ts`, bound to its place. `src/place.ts` is what else differs: how a request is sent, and what keeps two from running at once.
 - `src/recurring.ts`: finds what comes regularly. `src/reports.ts`: the texts of the answers. `src/server.ts`: the tools.
@@ -43,7 +43,7 @@ On Cloudflare (`src/worker`):
 - `docs/update-bank-mcp-app.yml` is the update workflow for people's copies, which don't get `.github/`. The one in `.github/workflows` is the same file. A copy's workflow can't update itself, so its logic is in `scripts/merge-wrangler.mjs`.
 - No script named `build`: Cloudflare would run it before each deploy.
 
-`docs/enable-banking.md` says where each fact comes from. `docs/STATUS.md` says what's unknown, and what to do after the first run of the probe.
+`docs/enable-banking.md` says where each fact comes from. `docs/STATUS.md` says what's unknown, and what to do when someone has run the probe.
 
 ## Work
 
@@ -55,6 +55,7 @@ On Cloudflare (`src/worker`):
 - Answers are short: sums and top lines, a limit, what was left out, how old it is. `test/tools.test.ts` measures them with two years of payments.
 - Tests stay on this computer (`test/support/offline.mjs` for Node.js, `--host-resolver-rules` for the browser, whose routes don't stop redirects), and wait for a result, not for a time.
 - Each rule has a test that fails without it.
-- Pages: one question, few words, Finnish and English, WCAG 2.2 AA. `test/support/pages.ts` checks each page.
+- Pages: one question, few words, Finnish and English, WCAG 2.2 AA. `test/support/pages.ts` checks each page. Where another site's page is needed, link to it on that page, say what to do there and that they come back to this tab, name its fields and buttons as it does, and go the way that it offers first.
+- A key, a file or an answer that was refused is never shown, kept or told: only which kind of thing it was.
 - Exact versions in package.json, the newest MCP SDK.
 - Comments only for a why that isn't obvious. Conventional commits: release-please makes the releases from them.

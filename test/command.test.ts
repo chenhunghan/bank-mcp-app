@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { RETURN_ADDRESS } from "../src/local/connect.js";
 import { SALARY_ACCOUNT } from "./emulator/payments.js";
 import { computer } from "./support/computer.js";
-import { call, onDisk, openStore, until } from "./support/setup.js";
+import { call, fileForm, onDisk, openStore, until } from "./support/setup.js";
 
 const ended = (child: { once(event: "exit", fn: (code: number | null) => void): unknown }) => new Promise<number | null>((done) => child.once("exit", done));
 
@@ -33,10 +34,10 @@ describe("the command", () => {
     const { first, send } = await pc.person();
     for (const t of ["", "?t=", "?t=wrong"]) expect((await fetch(`${first.origin}/${t}`)).status).toBe(404);
     // Another website's form, and one that points its own name here
-    const away = await fetch(first, { method: "POST", headers: { Origin: "https://evil.example" }, body: new URLSearchParams({ action: "prepare" }) });
+    const away = await fetch(first, { method: "POST", headers: { Origin: "https://evil.example" }, body: fileForm(pc.bank.register(RETURN_ADDRESS)) });
     expect(await away.text()).toContain("<h1>");
     expect(openStore(pc.folder).note("app")).toBeUndefined();
-    await send({ action: "prepare" });
+    await send(fileForm(pc.bank.register(RETURN_ADDRESS)));
     expect(openStore(pc.folder).note("app")).toBeDefined();
   });
 
@@ -98,7 +99,7 @@ describe("the command", () => {
     const person = await pc.person();
     await person.registers();
     await person.connects();
-    expect(await run).toEqual({ code: 0, stderr: "", stdout: expect.stringMatching(/^A page has opened in your browser[^]*Your bank is connected\.[^]*\nDone\.\n$/) });
+    expect(await run).toEqual({ code: 0, stderr: "", stdout: expect.stringMatching(/^A page has opened in your browser[^]*\nFinish on that page\. This waits until you're done there\.\n[^]*Your bank is connected\.[^]*\nDone\.\n$/) });
     expect(await pc.run(["probe"])).toMatchObject({ code: 0, stderr: "", stdout: expect.stringContaining("Everything was understood") });
     expect(pc.opened()).toHaveLength(1);
   });

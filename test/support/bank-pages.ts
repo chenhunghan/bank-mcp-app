@@ -1,10 +1,10 @@
 /** Every page about the bank, in the order a person could meet them. The same ones on a person's own computer and on Cloudflare. */
 import { expect } from "vitest";
 import { BANK_WORDS } from "../../src/words.js";
-import type { FakeBank } from "../emulator/bank.js";
+import { type FakeBank, pair } from "../emulator/bank.js";
 import type { seePage } from "./pages.js";
 import { heading } from "./server.js";
-import { until } from "./setup.js";
+import { fileForm, until } from "./setup.js";
 
 export interface Walk {
   bank: FakeBank;
@@ -14,7 +14,7 @@ export interface Walk {
   /** Where that is */
   back: string;
   get(path: string): Promise<Response>;
-  send(form: Record<string, string>): Promise<Response>;
+  send(form: Record<string, string> | FormData): Promise<Response>;
   /** Sees one page: its heading, and what's asked of all of them */
   see(res: Response | Promise<Response>, title: string, options?: Parameters<typeof seePage>[3], status?: number): Promise<string>;
 }
@@ -33,46 +33,81 @@ const errorOn = (html: string): string | undefined => /role="alert">([^<]+)/.exe
 export async function everyBankPage(walk: Walk): Promise<void> {
   const { bank, language, returns, back, get, send, see } = walk;
   const w = BANK_WORDS[language];
-  const form = async (fields: Record<string, string>) => leadsTo(walk, await send(fields));
+  const form = async (fields: Record<string, string> | FormData) => leadsTo(walk, await send(fields));
   /** The person comes back from the bank's page, one way or the other */
   const comes = (address: string) => (returns ? get(`back${new URL(address).search}`) : send({ action: "finish", address }));
   const toBank = async () => (await get("go")).headers.get("Location")!;
 
   // Registering
   await see(get(""), w.mayThey, { words: 45 });
-  // Nothing of it works before the first step
-  for (const show of ["fill", "key", "id", "link", "banks", "allow", "bank", "delete"]) await see(get(`?show=${show}`), w.mayThey, { words: 45 });
+  // Nothing of it works before there's a key
+  for (const show of ["which", "address", "link", "banks", "allow", "paste", "bank", "delete"]) await see(get(`?show=${show}`), w.mayThey, { words: 45 });
   await see(send({ action: "stop" }), w.stopped);
-  await see(form({ action: "prepare" }), w.signUp);
-  await see(get("?show=new"), w.startNew);
-  const fill = await see(get("?show=fill"), w.fill);
+  await see(get("?show=sign-in"), w.signIn, { words: 45 });
+  const fill = await see(get("?show=form"), w.form, { words: 45 });
   expect(fill).toContain(`data-copy="${back}"`);
+  // Signing in there may leave them on a page that says nothing of a form
+  const there = 'href="https://enablebanking.com/cp/applications"';
+  expect(fill).toContain(there);
+  // Their email is the one that this program doesn't know
   expect(fill.match(/data-copy=/g)).toHaveLength(5);
-  const page = await see(get("?show=key"), w.keyTitle, { words: 60 });
-  expect(page).not.toContain("PRIVATE");
-  const key = /-----BEGIN PUBLIC KEY-----[^<]+-----END PUBLIC KEY-----/.exec(page)![0];
-  await see(get("?show=id"), w.idTitle);
-  const wrong = async (id: string, why: string) => expect(errorOn(await see(send({ action: "check", id }), w.idTitle, { words: 60, technical: true }, 400))).toBe(why);
-  await wrong("Virtanen", w.notAnId);
-  await wrong("11111111-2222-3333-4444-555555555555", w.unknownId);
-  await wrong(bank.register(key, back, { environment: "SANDBOX" }), w.sandboxId);
-  await wrong(bank.register(key, "https://another.example/back"), w.addressId);
-  const id = bank.register(key, back, { active: false });
+  await see(get("?show=file"), w.fileTitle);
+
+  // What isn't the key is said in plain words, and never shown
+  const refuses = async (sent: Promise<Response>, title: string, why: string, status = 400) => {
+    const html = await see(sent, title, { words: 65, technical: true }, status);
+    expect([errorOn(html), /MII|BEGIN|Virtanen/.exec(html)]).toEqual([why, null]);
+  };
+  const good = bank.register(back, { active: false });
+  const wrong = (text: string | Uint8Array<ArrayBuffer>, why: string, name = good.name) => refuses(send(fileForm({ name, text })), w.fileTitle, why);
+  await wrong("Virtanen", w.notTheKey);
+  await wrong("", w.notTheKey);
+  await wrong(new Uint8Array([0, 255, 13, 10, 0]), w.notTheKey);
+  await wrong("-----BEGIN CERTIFICATE-----\nMIICVirtanen\n-----END CERTIFICATE-----", w.isCertificate);
+  await wrong(pair().publicKey, w.isPublic);
+  await wrong("-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIICVirtanen\n-----END ENCRYPTED PRIVATE KEY-----", w.isLocked);
+  await wrong("Virtanen ".repeat(200_000), w.tooLarge);
+  await wrong(good.text, w.unknown, "11111111-2222-3333-4444-555555555555.pem");
+  await wrong(good.text, w.sandbox, bank.register(back, { environment: "SANDBOX" }).name);
   bank.instead = () => ({ status: 503 });
-  await wrong(id, w.silentId);
+  await wrong(good.text, w.silent);
   bank.instead = () => undefined;
+  await see(get(""), w.mayThey, { words: 45 });
+
+  // Its name doesn't say which application it's for
+  expect(await see(form(fileForm({ ...good, name: "Virtanen.pem" })), w.whichTitle)).toContain(there);
+  await see(get(""), w.whichTitle);
+  await refuses(send({ action: "id", id: "Virtanen" }), w.whichTitle, w.notAnId);
+  await refuses(send({ action: "id", id: "11111111-2222-3333-4444-555555555555" }), w.whichTitle, w.unknownId);
+  await see(form({ action: "id", id: ` ${good.id} ` }), w.linkTitle, { words: 65 });
+
+  // One that was made earlier, for another address
+  const { redirect_urls: listed } = bank.applications.get(good.id)!;
+  listed.splice(0, 1, "https://another.example/back");
+  const asked = await see(form(fileForm(good)), w.addressTitle, { words: 60 });
+  expect(asked).toContain(`data-copy="${back}"`);
+  expect(asked).toContain(w.deleteFile);
+  expect(asked).toContain(there);
+  await refuses(send({ action: "look", from: "address" }), w.addressTitle, w.addressNotYet);
+  listed.push(back);
 
   // Linking
-  await see(form({ action: "check", id: `New application ${id} has been added` }), w.linkTitle, { words: 45 });
-  expect(errorOn(await see(send({ action: "linked" }), w.linkTitle, { words: 60 }, 400))).toBe(w.notActive);
-  bank.applications.get(id)!.active = true;
-  await see(form({ action: "linked" }), w.whichBank);
+  const link = await see(form({ action: "look", from: "address" }), w.linkTitle, { words: 50 });
+  expect(link).not.toContain(w.deleteFile);
+  expect(link).toContain(there);
+  expect(await see(form(fileForm({ ...good, name: good.name.replace(".", " (1).") })), w.linkTitle, { words: 65 })).toContain(w.deleteFile);
+  await refuses(send({ action: "look" }), w.linkTitle, w.notActive);
+  bank.applications.get(good.id)!.active = true;
+  await see(form({ action: "look" }), w.whichBank);
 
   // Allowing it at the bank, and all the ways that can end
   await see(get("go"), w.nothingTitle, {}, 409);
   await see(form({ action: "start", bank: "No such bank" }), w.whichBank);
-  await see(form({ action: "start", bank: "Danske Bank" }), w.allowAt("Danske Bank"), { words: returns ? 40 : 50 });
-  if (!returns) expect(errorOn(await see(send({ action: "finish", address: "https://www.danskebank.fi/" }), w.allowAt("Danske Bank"), { words: 65 }, 400))).toBe(w.notThat);
+  await see(form({ action: "start", bank: "Danske Bank" }), w.allowAt("Danske Bank"), { words: returns ? 40 : 55 });
+  if (!returns) {
+    await see(get("?show=paste"), w.pasteTitle);
+    await refuses(send({ action: "finish", address: "https://www.danskebank.fi/" }), w.pasteTitle, w.notThat);
+  }
   await see(comes(bank.allowAt(await toBank(), "no")), w.stopped);
   await see(comes(`${back}?code=1&state=somebody-elses`), w.otherTitle, {}, 409);
   const again = async () => {
@@ -97,6 +132,9 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   expect(all).toContain("Danske Bank");
   await see(get("?show=bank&n=1"), "Danske Bank", { words: 45 });
   await see(get("?show=bank&n=99"), w.yourBanks);
+  // Another key would cut it off, so there's no way to give one
+  for (const show of ["sign-in", "form", "file"]) await see(get(`?show=${show}`), w.yourBanks);
+  await see(form(fileForm({ ...good, name: "another.pem" })), w.yourBanks);
   await see(send({ action: "fetch", n: "1" }), w.fetching);
   go();
   await until("everything to be fetched", async () => heading(await (await send({ action: "fetch", n: "1" })).text()) === w.notNow);
@@ -111,9 +149,10 @@ export async function everyBankPage(walk: Walk): Promise<void> {
 
   // The application is gone
   bank.instead = () => ({ status: 401, body: '{"error":"UNAUTHORIZED_ACCESS"}' });
-  await see(send({ action: "linked" }), w.refusedTitle, {}, 409);
+  await see(send({ action: "look" }), w.refusedTitle, {}, 409);
   bank.instead = () => undefined;
-  await see(form({ action: "restart" }), w.signUp);
+  await see(form({ action: "restart" }), w.signIn, { words: 45 });
+  await see(form(fileForm(good)), w.whichBank, { words: 60 });
 
   await see(get("?show=delete"), w.deleteTitle);
   const gone = await see(send({ action: "delete" }), w.deleted);

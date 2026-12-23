@@ -2,7 +2,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, test } from "vitest";
 import { createServer, MOST_CHARACTERS, type WayIn } from "../src/server.js";
 import { UNSEEN } from "../src/reports.js";
-import { addDays, addMonths, dayOf } from "../src/units.js";
+import { addDays, addMonths, dayOf, money } from "../src/units.js";
 import { SALARY_ACCOUNT, SAVINGS_ACCOUNT } from "./emulator/payments.js";
 import { call, connected, later, parts } from "./support/setup.js";
 
@@ -35,7 +35,7 @@ describe("the tools", () => {
     const answer = await tell("bank_accounts");
     expect(answer.split("\n")).toEqual([
       "Danske Bank",
-      `- #1 “Käyttötili” …0785, current account: 1,834.56 € booked on ${addDays(today, -1)}, 1,815.86 € available`,
+      `- #1 “Käyttötili” …0785, current account: 1,834.56 € booked, 1,815.86 € available`,
       `- #2 “Säästötili” …0023, savings account: 7,420.00 € booked on ${addDays(today, -1)}`,
       "Together 9,254.56 € booked, without cards and loans.",
       expect.stringMatching(/^As of today \d\d:\d\d\.$/),
@@ -71,6 +71,35 @@ describe("the tools", () => {
     expect(spent).not.toContain("OMA SÄÄSTÖ");
     const cents = bank.accounts[0]!.payments.filter((p) => !p.status && p.day >= from && p.amount.startsWith("-") && p.account !== SAVINGS_ACCOUNT).reduce((sum, p) => sum - Math.round(Number(p.amount) * 100), 0);
     expect(spent.replaceAll(",", "")).toContain(`Out ${(cents / 100).toFixed(2)} €`);
+  });
+
+  test("also when only the side that it left says whose the other account is", async () => {
+    const { tell, today, bank } = await ready();
+    const from = addMonths(today, -3);
+    // Only the salary was earned, and a cent from a stranger
+    const cents = bank.accounts[0]!.payments.filter((p) => p.day >= from && !p.amount.startsWith("-")).reduce((sum, p) => sum + Math.round(Number(p.amount) * 100), 0);
+    expect(await tell("bank_spending", { from })).toContain(`, in ${money(cents * 10)} from`);
+    expect(await tell("bank_payments", { from, account: 2 })).toMatch(/^3 payments since \S+: out 0\.00 €, in 0\.00 €; 3 between own accounts, not counted\./);
+  });
+
+  test("a bank that names the account itself as the other side doesn't hide what was spent", async () => {
+    const { tell, today, bank } = await ready({
+      before: (bank) => {
+        for (const p of bank.accounts[0]!.payments) if (p.unnamed) p.account = SALARY_ACCOUNT;
+      },
+    });
+    const from = addMonths(today, -3);
+    const cents = bank.accounts[0]!.payments.filter((p) => !p.status && p.day >= from && p.amount.startsWith("-") && p.account !== SAVINGS_ACCOUNT).reduce((sum, p) => sum - Math.round(Number(p.amount) * 100), 0);
+    expect((await tell("bank_spending", { from })).replaceAll(",", "")).toContain(`Out ${(cents / 100).toFixed(2)} €`);
+    expect(await tell("bank_payments", { search: "kulmakauppa", details: true, limit: 1 })).not.toContain("account …");
+  });
+
+  test("a payment without a name goes by its message, which isn't said twice", async () => {
+    const { tell } = await ready();
+    expect(await tell("bank_payments", { search: "kulmakauppa", limit: 1 })).toMatch(/ € “KULMAKAUPPA (TÖÖLÖ|KALLIO)” “KORTTIOSTO \d\d\.\d\d\. HELSINKI” #1\n/);
+    const spent = await tell("bank_spending", { limit: 40 });
+    for (const shop of ["KULMAKAUPPA TÖÖLÖ", "KULMAKAUPPA KALLIO", "TORIKAHVILA", "APTEEKKI 12"]) expect(spent).toMatch(new RegExp(`- “${shop}” [\\d,.]+ €, \\d+ times`));
+    expect(spent).not.toContain("KORTTIOSTO");
   });
 
   test("spending: by month and by payee; one shop when asked", async () => {
@@ -115,7 +144,7 @@ describe("the tools", () => {
   test("on the way: what the bank says, apart from what's guessed, and what can't be seen", async () => {
     const { tell, today } = await ready();
     const answer = await tell("bank_upcoming");
-    expect(answer).toContain(`The bank knows of 2 payments on the way, out 83.00 €:\n${today} -18.70 € “TORIKAHVILA” #1, pending\n${addDays(today, 6)} -64.30 € “PIKKU HAMMAS OY” #1, scheduled\nExpected in 31 days, a guess from earlier payments:\n`);
+    expect(answer).toContain(`The bank knows of 2 payments on the way, out 83.00 €:\n${today} -18.70 € “TORIKAHVILA” “KATEVARAUS ${today.slice(8)}.${today.slice(5, 7)}. HELSINKI” #1, pending\n${addDays(today, 6)} -64.30 € “PIKKU HAMMAS OY” #1, scheduled\nExpected in 31 days, a guess from earlier payments:\n`);
     expect(answer).toContain(": “KOTIPESÄ ASUNNOT OY” 890.00 €");
     expect(answer).toContain(": “VIRTANIEMEN SÄHKÖ OY” about ");
     expect(answer).toContain(UNSEEN);

@@ -1,6 +1,7 @@
 /** Finds payments that come again and again: subscriptions, insurance, rent, electricity. It's judged from the payments alone, so it can be wrong. */
+import { saysNoPayee } from "./bank/kinds.js";
 import type { Payment } from "./bank/read.js";
-import { addDays, addMonths, daysBetween, share } from "./units.js";
+import { addDays, addMonths, daysBetween, groupBy, share } from "./units.js";
 
 interface Rhythm {
   name: string;
@@ -23,6 +24,8 @@ const RHYTHMS: Rhythm[] = [
 
 export interface Recurring {
   who: string;
+  /** Whether another payment, such as one that's on its way, goes to the same payee */
+  has: (p: Payment) => boolean;
   currency: string;
   every: string;
   /** Oldest first */
@@ -54,6 +57,35 @@ function rhythmOf(payments: Payment[]): Rhythm | undefined {
   return regular >= gaps.length * 0.75 ? found : undefined;
 }
 
+/**
+ * The payments of each payee together, in the order they came. Without a name,
+ * "VUOKRA TAMMIKUU" and "VUOKRA HELMIKUU" are known to be one payee by the
+ * account they went to, but only when it's paid regularly: other accounts
+ * collect the payments of many shops. One that the bank names belongs to them
+ * only when it's the same account and the same name. `has`: whether another
+ * payment is that payee's.
+ */
+export function byPayee<T extends Payment>(payments: T[]): { who: string; payments: T[]; has: (p: Payment) => boolean }[] {
+  const accounts = groupBy(payments.filter((p) => p.unnamed && p.other), (p) => p.other ?? "");
+  // Two payments a year apart could be chance, unless they also have a word in common
+  const regular = new Map([...accounts].flatMap(([account, list]) => (rhythmOf(list) && (list.length > 2 || !saysNoPayee(inCommon(list))) ? [[account, new Set(list.map((p) => payeeOf(p.who)))] as const] : [])));
+  const keyOf = (p: Payment): string => {
+    const names = regular.get(p.other ?? "");
+    return `${names && (p.unnamed || names.has(payeeOf(p.who))) ? p.other : payeeOf(p.who)} ${p.currency}`;
+  };
+  return [...groupBy(payments, keyOf)].map(([key, list]) => ({ who: nameOf(list), payments: list, has: (p) => keyOf(p) === key }));
+}
+/** The words that all of them have: "VUOKRA" */
+function inCommon(payments: Payment[]): string {
+  const words = payments.map((p) => new Set(payeeOf(p.who).split(" ")));
+  return (payments.at(-1)?.who ?? "").split(" ").filter((word) => words.every((w) => w.has(payeeOf(word)))).join(" ");
+}
+/** The same name in different ways: the newest one's. In different words: those in common, if any */
+function nameOf(payments: Payment[]): string {
+  const last = payments.at(-1)?.who ?? "";
+  return payments.every((p) => payeeOf(p.who) === payeeOf(last)) ? last : inCommon(payments) || last;
+}
+
 /** One payee can have several contracts: told apart by their reference, or by their price. */
 function contracts(payments: Payment[]): Payment[][] {
   if (rhythmOf(payments)) return [payments];
@@ -76,12 +108,8 @@ function contracts(payments: Payment[]): Payment[][] {
 
 /** `payments`: those that went out, oldest first. `today`: the day that they're known up to. */
 export function recurring(payments: Payment[], today: string): Recurring[] {
-  const payees = new Map<string, Payment[]>();
-  for (const p of payments) {
-    const key = `${payeeOf(p.who)} ${p.currency}`;
-    payees.set(key, [...(payees.get(key) ?? []), p]);
-  }
-  return [...payees.values()].flatMap(contracts).flatMap((group) => {
+  const all = byPayee(payments).flatMap(({ who, payments, has }) => contracts(payments).map((group) => ({ who, group, has })));
+  return all.flatMap(({ who, group, has }) => {
     const rhythm = rhythmOf(group);
     const last = group.at(-1);
     if (!rhythm || !last) return [];
@@ -95,7 +123,8 @@ export function recurring(payments: Payment[], today: string): Recurring[] {
     const next = rhythm.times > 12 ? addDays(last.day, rhythm.times === 52 ? 7 : 14) : addMonths(last.day, 12 / rhythm.times);
     return [
       {
-        who: last.who,
+        who,
+        has,
         currency: last.currency,
         every: rhythm.name,
         payments: group,

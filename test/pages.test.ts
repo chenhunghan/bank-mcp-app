@@ -5,7 +5,7 @@ import { BANK_WORDS } from "../src/words.js";
 import { everyBankPage, OTHER, ownWords } from "./support/bank-pages.js";
 import { seePage } from "./support/pages.js";
 import { heading } from "./support/server.js";
-import { later, parts } from "./support/setup.js";
+import { fileForm, later, parts } from "./support/setup.js";
 
 async function opened(language: "en" | "fi" = "en") {
   const all = await parts();
@@ -21,7 +21,7 @@ async function opened(language: "en" | "fi" = "en") {
     connect,
     first,
     get: (path: string) => fetch(at(path), { headers, redirect: "manual" }),
-    send: (form: Record<string, string>, origin = first.origin) => fetch(first, { method: "POST", headers: { ...headers, Origin: origin }, body: new URLSearchParams(form), redirect: "manual" }),
+    send: (form: Record<string, string> | FormData, origin = first.origin) => fetch(first, { method: "POST", headers: { ...headers, Origin: origin }, body: form instanceof FormData ? form : new URLSearchParams(form), redirect: "manual" }),
   };
 }
 
@@ -47,10 +47,8 @@ test.each(["en", "fi"] as const)("every page, in %s", async (language) => {
 
 describe("the bank's answer", () => {
   test("is taken once, only for the try that's open, and only in its 20 minutes", async () => {
-    const { bank, get, send, setup, pass, store } = await opened();
-    await send({ action: "prepare" });
-    const key = store.note("app")!.shown;
-    await send({ action: "check", id: bank.register(key, RETURN_ADDRESS) });
+    const { bank, get, send, setup, pass } = await opened();
+    await send(fileForm(bank.register(RETURN_ADDRESS)));
     const start = async () => {
       await send({ action: "start", bank: "Danske Bank" });
       return bank.allowAt((await get("go")).headers.get("Location")!);
@@ -69,8 +67,8 @@ describe("the bank's answer", () => {
   });
 
   test("other sites can't send anything here, and never learn the page's address", async () => {
-    const { send, store, first } = await opened();
-    const res = await send({ action: "prepare" }, "https://evil.example");
+    const { bank, send, store, first } = await opened();
+    const res = await send(fileForm(bank.register(RETURN_ADDRESS)), "https://evil.example");
     expect(store.note("app")).toBeUndefined();
     expect(res.headers.get("Referrer-Policy")).toBe("same-origin");
     // A domain of theirs that leads to this computer has another name

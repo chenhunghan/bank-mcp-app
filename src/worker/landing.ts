@@ -36,7 +36,7 @@ export async function landing(request: Request, env: Env): Promise<Response> {
     const text = isMuse ? musePrompt(origin) : `${origin}/mcp`;
     return show({
       title: isMuse ? w.copyMessage : w.copyAddress,
-      copies: true,
+      script: true,
       body: `<p>${w.needsNext(assistant.name ?? w.yourAssistant)}</p><p class="say">${escapeHtml(text)}</p><div class="end">${copyButton(w, text, `/?for=${key}&then=add`)}</div>`,
     });
   }

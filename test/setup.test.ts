@@ -1,45 +1,179 @@
 /** Registering the application, giving a consent, and ending it. */
-import { createPrivateKey } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { newKeyPair, Passes } from "../src/bank/app.js";
+import { type NotAKey, Passes, readKey } from "../src/bank/app.js";
 import { OPEN_MS } from "../src/setup.js";
-import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
+import { pair } from "./emulator/bank.js";
+import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN, until } from "./support/setup.js";
 
 const back = (address: string) => new URL(address).searchParams;
 
 describe("the application", () => {
-  test("its key pair is made here, and only the public half is shown", async () => {
-    const { setup, store, folder } = await parts();
+  test("its key comes from the file that Enable Banking's page saved, and the file's name says whose it is", async () => {
+    const { bank, setup, store, folder } = await parts();
     expect(setup.registered()).toBe("no-key");
-    await setup.prepare(BACK);
-    const { key, shown } = store.note("app")!;
-    expect(setup.form()).toEqual({ shown, back: BACK });
-    expect(shown).toMatch(/^-----BEGIN PUBLIC KEY-----\n([A-Za-z0-9+/=]{1,64}\n)+-----END PUBLIC KEY-----$/);
-    expect(createPrivateKey({ key: Buffer.from(key, "base64"), format: "der", type: "pkcs8" }).asymmetricKeyDetails?.modulusLength).toBe(2048);
+    const { id, name, text } = bank.register(BACK, { active: false });
+    expect(await setup.take(text, name, BACK)).toBe("inactive");
+    expect(setup.registered()).toBe("yes");
+    const { key } = store.note("app")!;
+    expect(store.note("app")).toEqual({ key, back: BACK, id });
+    expect(createPrivateKey({ key: Buffer.from(key, "base64"), format: "der", type: "pkcs8" }).asymmetricKeyDetails?.modulusLength).toBe(4096);
     const disk = onDisk(folder);
-    for (const secret of [key.slice(100, 140), shown.slice(60, 100), "localhost:52871"]) expect(disk).not.toContain(secret);
-    // Opening the page again doesn't make another one: the person may have registered this one already
-    await setup.prepare(BACK);
-    expect(store.note("app")!.key).toBe(key);
+    for (const secret of [key.slice(100, 140), text.slice(100, 140), id, "localhost:52871"]) expect(disk).not.toContain(secret);
+    bank.applications.get(id)!.active = true;
+    expect(await setup.check(BACK)).toBe("active");
+    // Browsers and people change names, and files get other line ends and a byte order mark on their way
+    for (const other of [name.replace(".pem", " (1).pem"), `${name}.txt`, id.toUpperCase(), `Copy of ${name}`]) expect(await setup.take(`\uFEFF${text.replaceAll("\n", "\r\n")}\r\n`, other, BACK)).toBe("active");
+    expect(store.note("app")).toEqual({ key, back: BACK, id });
   });
 
-  test("its id is kept only once Enable Banking knows it with this key, this address, and for real accounts", async () => {
+  test("only when the file's name doesn't say, the person does", async () => {
     const { bank, setup, store } = await parts();
-    await setup.prepare(BACK);
-    const { shown } = setup.form()!;
-    expect(await setup.check("not an id")).toBe("not-an-id");
-    expect(await setup.check(bank.register((await newKeyPair()).shown, BACK))).toBe("unknown");
-    expect(await setup.check(bank.register(shown, BACK, { environment: "SANDBOX" }))).toBe("sandbox");
-    expect(await setup.check(bank.register(shown, "https://localhost:1/x"))).toBe("address");
-    bank.instead = () => "hang up";
-    expect(await setup.check(bank.register(shown, BACK))).toBe("silent");
+    const { id, text } = bank.register(BACK);
+    expect(await setup.check(BACK, id)).toBe("not-an-id");
+    expect(await setup.take(text, "key.pem", BACK)).toBe("which");
+    expect(setup.registered()).toBe("not-yet");
+    expect(bank.heard).toHaveLength(0);
+    expect(await setup.check(BACK, "Virtanen")).toBe("not-an-id");
+    expect(await setup.check(BACK, "11111111-2222-3333-4444-555555555555")).toBe("unknown");
     expect(store.note("app")!.id).toBeUndefined();
-    bank.instead = () => undefined;
-    const id = bank.register(shown, BACK, { active: false });
-    expect(await setup.check(` New application ${id.toUpperCase()} has been added. `)).toBe("inactive");
+    expect(await setup.check(BACK, ` bank-mcp-app (${id.toUpperCase()}) `)).toBe("active");
     expect(setup.registered()).toBe("yes");
-    bank.applications.get(id)!.active = true;
-    expect(await setup.check()).toBe("active");
+  });
+
+  test("is kept only once Enable Banking knows it with this key, and for real accounts", async () => {
+    const { bank, setup } = await parts();
+    const take = ({ name, text }: { name: string; text: string }) => setup.take(text, name, BACK);
+    const good = bank.register(BACK);
+    expect(await take({ name: bank.register(BACK, { key: 1 }).name, text: good.text })).toBe("unknown");
+    expect(await take(bank.register(BACK, { environment: "SANDBOX" }))).toBe("sandbox");
+    bank.instead = () => "hang up";
+    expect(await take(good)).toBe("silent");
+    expect(setup.registered()).toBe("no-key");
+    bank.instead = () => undefined;
+    expect(await take(good)).toBe("active");
+    // One that was taken stays when the next file is wrong
+    expect(await take({ ...good, text: pair(1).privateKey })).toBe("unknown");
+    expect(await take({ ...good, text: "Virtanen" })).toBe("other");
+    expect(await setup.check(BACK)).toBe("active");
+  });
+
+  test("made earlier for another address: the file is good, and it's told until the address is right", async () => {
+    const { bank, setup, store } = await parts();
+    const { id, name, text } = bank.register("https://localhost:1/x");
+    expect(await setup.take(text, name, BACK)).toBe("address");
+    expect(await setup.check(BACK)).toBe("address");
+    bank.applications.get(id)!.redirect_urls.push(BACK);
+    // Without the file, which may have been deleted by now
+    expect(await setup.check(BACK)).toBe("active");
+    expect(store.note("app")!.back).toBe(BACK);
+  });
+
+  test("isn't changed under a bank that gets connected meanwhile, whichever is first", async () => {
+    const both = async () => {
+      const all = await registered();
+      await all.setup.start("Danske Bank", "en", UNKNOWN);
+      const allowed = back(all.bank.allowAt(all.setup.waiting()!.url));
+      const other = all.bank.register(BACK, { key: 1 });
+      const heard = (path: RegExp, method?: string) => until("the first of them to ask", () => all.bank.asks(path, method).length > 0);
+      return { ...all, other, heard, finish: () => all.setup.finish(allowed, UNKNOWN), take: (name = other.name) => all.setup.take(other.text, name, BACK) };
+    };
+    {
+      const { bank, setup, store, id, finish, take, heard } = await both();
+      const go = bank.hold(/^\/sessions$/);
+      const finished = finish();
+      await heard(/^\/sessions$/, "POST");
+      const taken = take();
+      go();
+      expect([await finished, await taken]).toEqual(["done", "busy"]);
+      expect(await take("no-id.pem")).toBe("busy");
+      expect(store.note("app")!.id).toBe(id);
+      // The one that it's connected with may be looked at again
+      expect(await setup.check(BACK)).toBe("active");
+      expect(await setup.take(pair().privateKey, `${id}.pem`, BACK)).toBe("active");
+    }
+    {
+      const { bank, store, other, finish, take, heard } = await both();
+      bank.heard.length = 0;
+      const go = bank.hold(/^\/application$/);
+      const taken = take();
+      await heard(/^\/application$/);
+      const finished = finish();
+      go();
+      expect([await finished, await taken]).toEqual(["failed", "active"]);
+      expect(store.note("app")!.id).toBe(other.id);
+      // What the bank allowed for the other one doesn't go on
+      expect(store.banks()).toEqual([]);
+      expect([...bank.sessions.values()].map((s) => s.ended)).toEqual(["CLOSED_SESSION"]);
+    }
+  });
+
+  test("nothing that was on its way is saved after everything was deleted, also by another process", async () => {
+    const { bank, setup, store, folder } = await parts();
+    const good = bank.register(BACK);
+    const deletedDuring = async (path: RegExp, action: () => Promise<unknown>) => {
+      bank.heard.length = 0;
+      const go = bank.hold(path);
+      const going = action();
+      await until("it to ask", () => bank.heard.some((h) => path.test(h.path)));
+      await (await parts({ folder, bank })).setup.deleteAll();
+      go();
+      return going;
+    };
+    await deletedDuring(/^\/application$/, () => setup.take(good.text, good.name, BACK));
+    expect(store.note("app")).toBeUndefined();
+    // Before it's even its turn
+    const taken = setup.take(good.text, "no-id.pem", BACK);
+    await setup.deleteAll();
+    await taken;
+    expect(store.note("app")).toBeUndefined();
+    expect(await setup.take(good.text, good.name, BACK)).toBe("active");
+    expect(await deletedDuring(/^\/auth$/, () => setup.start("Danske Bank", "en", UNKNOWN))).toBe(false);
+    expect(store.note("open")).toBeUndefined();
+    expect(setup.registered()).toBe("no-key");
+  });
+
+  test("a file that isn't the key: said in one word, without what's in it", async () => {
+    const rsa = (bits: number) => generateKeyPairSync("rsa", { modulusLength: bits }).privateKey;
+    const { privateKey: ec } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const pem = (key: KeyObject, type: "pkcs8" | "pkcs1" = "pkcs8") => key.export({ type: type as "pkcs8", format: "pem" }).toString();
+    const good = pair().privateKey;
+    const wrong: [string, NotAKey][] = [
+      ["-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----", "certificate"],
+      ["-----BEGIN TRUSTED CERTIFICATE-----\nMIIC\n-----END TRUSTED CERTIFICATE-----", "certificate"],
+      [pair().publicKey, "public"],
+      ["-----BEGIN RSA PUBLIC KEY-----\nMIIC\n-----END RSA PUBLIC KEY-----", "public"],
+      [rsa(2048).export({ type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: "invented" }).toString(), "locked"],
+      [rsa(2048).export({ type: "pkcs1", format: "pem", cipher: "aes-256-cbc", passphrase: "invented" }).toString(), "locked"],
+      [pem(rsa(2048), "pkcs1"), "other"],
+      [pem(rsa(1024)), "other"],
+      [pem(ec), "other"],
+      ["", "other"],
+      ["%PDF-1.7 \0\u0001", "other"],
+      [good.replace(/\n[^\n]+\n/, "\n"), "other"],
+      [`${good}${good}`, "other"],
+      [good.slice(0, -40), "other"],
+    ];
+    for (const [text, why] of wrong) expect([text.slice(0, 40), await readKey(text)]).toEqual([text.slice(0, 40), why]);
+    expect(await readKey(good)).toEqual({ key: expect.stringMatching(/^MII[A-Za-z0-9+/=]+$/) });
+  });
+
+  test("registered when the key was still made here: goes on working, finished or not", async () => {
+    // What was kept then had the key's public half too
+    const { publicKey, privateKey } = pair(1);
+    const old = { key: privateKey.replace(/-----[^-]+-----|\s/g, ""), shown: publicKey.trim(), back: BACK };
+    const { bank, setup, store } = await parts();
+    const id = bank.registerKey(publicKey, BACK);
+    store.setNote("app", { ...old, id });
+    expect(setup.registered()).toBe("yes");
+    expect(await setup.start("Danske Bank", "en", UNKNOWN)).toBe(true);
+    expect(await setup.finish(back(bank.allowAt(setup.waiting()!.url)), UNKNOWN)).toBe("done");
+    expect(await setup.check(BACK)).toBe("active");
+    // Only the id was missing
+    await setup.disconnect(1);
+    store.setNote("app", old);
+    expect(setup.registered()).toBe("not-yet");
+    expect(await setup.check(BACK, id)).toBe("active");
   });
 
   test("each request carries a pass of ten minutes, and says honestly what asks", async () => {
@@ -49,10 +183,13 @@ describe("the application", () => {
     expect(exp - iat).toBeLessThanOrEqual(11 * 60);
     expect(headers["user-agent"]).toMatch(/^bank-mcp-app\/\d+\.\d+\.\d+$/);
     const passes = new Passes();
-    const app = { ...(await newKeyPair()), back: BACK, id: "x" };
-    const first = await passes.for(app, 1e12);
-    expect(await passes.for(app, 1e12 + 200_000)).toBe(first);
-    expect(await passes.for(app, 1e12 + 400_000)).not.toBe(first);
+    const [one, other] = [pair(0), pair(1)].map(({ privateKey }) => ({ key: privateKey.replace(/-----[^-]+-----|\s/g, ""), back: BACK, id: "x" }));
+    const first = await passes.for(one!, 1e12);
+    expect(await passes.for(one!, 1e12 + 200_000)).toBe(first);
+    expect(await passes.for(one!, 1e12 + 400_000)).not.toBe(first);
+    // Nor with another key for the same application
+    const last = await passes.for(one!, 2e12);
+    expect(await passes.for(other!, 2e12)).not.toBe(last);
   });
 });
 
@@ -165,7 +302,7 @@ describe("what's kept", () => {
   test("nothing readable on the disk: no key, consent, account, name, amount or bank", async () => {
     const { folder, store, bank } = await connected();
     const disk = onDisk(folder);
-    for (const text of ["Danske", "PILVI", "KULMAKAUPPA", "FI21", "0785", "Käyttötili", "890000", "hash-salary", "BEGIN PUBLIC", store.banks()[0]!.session!, store.accounts()[0]!.uid, [...bank.applications.keys()][0]!]) expect(disk).not.toContain(text);
+    for (const text of ["Danske", "PILVI", "KULMAKAUPPA", "FI21", "0785", "Käyttötili", "890000", "hash-salary", "PRIVATE KEY", store.banks()[0]!.session!, store.accounts()[0]!.uid, [...bank.applications.keys()][0]!]) expect(disk).not.toContain(text);
     expect(disk).toContain("sealed");
   });
 

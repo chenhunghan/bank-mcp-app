@@ -3,6 +3,7 @@
  * someone who helps with this program, so a name, an amount, a date or a number
  * must never come through, not even as the name of a field.
  */
+import { isKindWord, isPlainWord } from "./bank/kinds.js";
 
 /** Words of the names of Enable Banking's fields, from their public documentation. Any other is covered. */
 const FIELDS = new Set(
@@ -10,21 +11,16 @@ const FIELDS = new Set(
   countries country created credit creditor currency date day debit debtor default department description detail details district email end entry environment error exchange extended financial from fi given group hash hashes history holder iban id identification indicator information
   instructed instruction institution interim is issuer key kid last legal limit line list logo mask max maximum member merchant message method methods min minimum mode name names number other payment payments permission phone post posting postcode postal product proprietary psu
   rate reference redirect remittance required schema scheme sector service services servicer session sessions start state status street strategy structured sub time title to town transaction transactions tpp type types uid unit unstructured until update updated url urls usage valid validity value version
-  age headers approach swift ultimate note schemas format hidden template credentials authentication consent psd2 clr sys mmbid`.split(/\s+/),
+  age headers approach swift ultimate note schemas format hidden template credentials authentication consent psd2 clr sys mmbid organisation organization private`.split(/\s+/),
 );
 const safeName = (name: string): string => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name.replace(/[A-Z]?[a-z]+|[A-Z]+|\d+/g, (word) => (FIELDS.has(word.toLowerCase()) ? word : "?")) : "?");
 
-/** Words with which banks name kinds of payments, in Finnish, Swedish and English. Kept, so that it's seen whether e-invoices can be told apart. */
-const KINDS = new Set(
-  `e lasku elasku laskut laskunmaksu maksu maksut maksupalvelu suoramaksu suoraveloitus verkkolasku verkkomaksu verkkopankki mobiilimaksu mobiili kortti korttiosto korttimaksu korttitapahtuma osto ostot nosto käteisnosto automaatti otto pano talletus tilisiirto siirto oma
-  oman tilin välinen sisäinen palkka eläke etuus korko korot palkkio palvelumaksu kulu kuukausimaksu toistuva erääntyvä ajastettu tuleva varaus katevaraus pikasiirto sepa ulkomaan viitesiirto viitemaksu hyvitys palautus peruutus vero veronpalautus laina lainan lyhennys
-  faktura efaktura betalning överföring kortköp insättning uttag lön ränta avgift
-  invoice einvoice payment payments transfer card purchase withdrawal deposit salary interest fee charge direct debit credit standing order scheduled recurring instant atm cash refund loan pending own account online banking domestic international incoming outgoing reference service bill mobile pay`.split(/\s+/),
-);
-
 const cover = (s: string): string => s.replace(/[^]/gu, (c) => (/\p{N}/u.test(c) ? "0" : /\p{Lu}/u.test(c) ? "X" : /\p{L}/u.test(c) ? "x" : /[\s.,:;+\-/()&]/.test(c) ? c : "?"));
 /** "Korttiosto K-Market 12" as "Korttiosto X-Xxxxxx 00". Only for fields that name a kind of payment. */
-export const kindOfPayment = (text: string): string => text.slice(0, 60).replace(/[\p{L}\p{M}\p{N}]+/gu, (word) => (KINDS.has(word.toLocaleLowerCase("fi")) ? word : cover(word)));
+export const kindOfPayment = (text: string, kept = isKindWord): string => text.slice(0, 60).replace(/[\p{L}\p{M}\p{N}]+/gu, (word) => (kept(word) ? word : cover(word)));
+
+/** "KORTTIOSTO 23.12.", "KULMAKAUPPA TÖÖLÖ" as "KORTTIOSTO 0.0. | X X": how a message is laid out, not even how long its words are */
+export const layoutOf = (lines: string[]): string => `${lines.slice(0, 8).map((l) => kindOfPayment(l, isPlainWord).replace(/(?<![\p{L}\p{M}])[Xx]+(?![\p{L}\p{M}])/gu, "X").replace(/0+/g, "0")).join(" | ")}${lines.length > 8 ? " | …" : ""}`;
 
 /** A list's length says something about the person, so only about how long it is. */
 export const about = (n: number): string => (n === 0 ? "none" : n === 1 ? "one" : n < 10 ? "a few" : n < 100 ? "tens" : "hundreds or more");
@@ -39,7 +35,7 @@ interface Shape {
 const empty = (): Shape => ({ kinds: new Set(), objects: 0, fields: new Map(), lengths: [], items: undefined });
 
 /** Fields whose documented values are a short list of codes. Shown only when they look like one. */
-const CODED = new Set(["status", "credit_debit_indicator", "balance_type", "cash_account_type", "usage", "scheme_name", "environment", "error", "reference_number_schema", "sub_code"]);
+const CODED = new Set(["status", "credit_debit_indicator", "balance_type", "cash_account_type", "usage", "scheme_name", "environment", "error", "reference_number_schema", "code", "sub_code"]);
 
 function kindOf(value: unknown, key: string): string {
   if (typeof value === "boolean") return "yes/no";

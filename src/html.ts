@@ -1,4 +1,4 @@
-/** The program's own pages: one question each, nothing from elsewhere, and no scripts, except for one that copies a text. */
+/** The program's own pages: one question each, nothing from elsewhere, and no scripts, except for a small one that copies a text or turns to the next page. */
 import { createHash } from "node:crypto";
 
 export type Language = "fi" | "en";
@@ -43,13 +43,13 @@ li a { display: inline-block; padding: 4px 0; color: var(--fg); font-weight: 600
 label { display: block; margin-bottom: 6px; font-weight: 600; }
 input { width: 100%; min-height: 3.4rem; padding: 8px 16px; border: 1.5px solid var(--line); border-radius: 16px;
   background: var(--field); color: var(--fg); font: inherit; font-size: 1.1875rem; }
+input[type=file] { padding: 14px 16px; font-size: 1rem; }
 input[aria-invalid] { border: 2.5px solid var(--bad); }
 /* For password managers: which PIN this is. Not display: none, which some of them skip */
 input.whose { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .error { margin: 14px 0 0; color: var(--bad); font-weight: 600; }
 .warn { margin-top: 16px; padding: 12px 16px; border-radius: 16px; background: var(--note); color: var(--on-note); }
 .say { margin-top: 14px; padding: 14px 16px; border-radius: 18px 18px 18px 5px; background: var(--field); color: var(--fg); font-size: 1.125rem; user-select: all; }
-.say.key { font: 0.6875rem/1.35 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 12px; }
 .step { margin: 0 0 6px; font-weight: 600; }
 .rows { margin: 18px 0 0; display: grid; gap: 14px; } .rows dt { font-size: 1rem; color: var(--soft); }
 .rows dd { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-weight: 600; } .rows span { overflow-wrap: anywhere; }
@@ -89,6 +89,14 @@ export function field(name: string, label: string, wrong: boolean): string {
 }
 
 /**
+ * A file, in a form with enctype="multipart/form-data". It doesn't say which kind:
+ * some phones and browsers would then grey out the right one.
+ */
+export function fileField(name: string, label: string, wrong: boolean): string {
+  return `<div class="fields"><div><label for="${name}">${escapeHtml(label)}</label><input id="${name}" name="${name}" type="file" required${wrong ? WRONG : ""}></div></div>`;
+}
+
+/**
  * The server's PIN. The hidden name says which PIN it is: all servers of one
  * Cloudflare account are one site to a password manager.
  */
@@ -118,11 +126,19 @@ const copies = (words: CopyWords, text: string): string => `data-copy="${escapeH
 export function copyButton(words: CopyWords, text: string, href: string): string {
   return `<a class="go" href="${escapeHtml(href)}" ${copies(words, text)}>${escapeHtml(words.copy)}</a>`;
 }
-/** Texts for another page's form, each with its own button. */
-export function copyRows(words: CopyWords, rows: [label: string, text: string][]): string {
-  return `<dl class="rows">${rows.map(([label, text]) => `<div><dt>${escapeHtml(label)}</dt><dd><span class="say-it">${escapeHtml(text)}</span><button type="button" aria-label="${escapeHtml(`${words.copy}: ${label}`)}" ${copies(words, text)}>${escapeHtml(words.copy)}</button></dd></div>`).join("")}</dl>`;
+/** Texts for another page's form, each with its own button. `typed`: the person's own, which isn't known here. */
+export function copyRows(words: CopyWords, rows: [label: string, text: string, typed?: "typed"][]): string {
+  const button = (label: string, text: string) => `<button type="button" aria-label="${escapeHtml(`${words.copy}: ${label}`)}" ${copies(words, text)}>${escapeHtml(words.copy)}</button>`;
+  return `<dl class="rows">${rows.map(([label, text, typed]) => `<div><dt>${escapeHtml(label)}</dt><dd><span class="say-it">${escapeHtml(text).replaceAll("/", "/<wbr>")}</span>${typed ? "" : button(label, text)}</dd></div>`).join("")}</dl>`;
 }
-const COPY = `document.querySelectorAll("[data-copy]").forEach(function(b){b.addEventListener("click",function(e){if(b.done)return;e.preventDefault();b.setAttribute("aria-live","polite");new Promise(function(r){r(navigator.clipboard.writeText(b.dataset.copy))}).then(function(){b.removeAttribute("aria-label");b.textContent=b.dataset.copied;if(b.href)setTimeout(function(){location.href=b.href},500)},function(){if(b.href)b.done=1;b.textContent=b.dataset.byHand;getSelection().selectAllChildren(b.parentNode.querySelector(".say-it")||document.querySelector(".say"))})})})`;
+/**
+ * The main button that opens another site's page in a new tab. This tab turns to
+ * `next` meanwhile: what to do after coming back.
+ */
+export function goOut(href: string, text: string, next: string): string {
+  return `<a class="go" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" data-next="${escapeHtml(next)}">${escapeHtml(text)}</a>`;
+}
+const SCRIPT = `document.querySelectorAll("[data-next]").forEach(function(a){a.addEventListener("click",function(){setTimeout(function(){location.href=a.dataset.next},300)})});document.querySelectorAll("[data-copy]").forEach(function(b){b.addEventListener("click",function(e){if(b.done)return;e.preventDefault();b.setAttribute("aria-live","polite");new Promise(function(r){r(navigator.clipboard.writeText(b.dataset.copy))}).then(function(){b.removeAttribute("aria-label");b.textContent=b.dataset.copied;if(b.href)setTimeout(function(){location.href=b.href},500)},function(){if(b.href)b.done=1;b.textContent=b.dataset.byHand;getSelection().selectAllChildren(b.parentNode.querySelector(".say-it")||document.querySelector(".say"))})})})`;
 
 /** The sign for something that went well */
 export const TICK = `<div class="tick"></div>`;
@@ -147,8 +163,8 @@ export interface PageOptions {
   status?: number;
   /** Goes on to this address by itself, at once: a wait that can't be stopped fails WCAG 2.2.1. */
   next?: string;
-  /** Whether it has something to copy */
-  copies?: boolean;
+  /** Whether it has something to copy, or opens another tab and turns to the next page */
+  script?: boolean;
 }
 
 const ERROR = { en: "Error", fi: "Virhe" } satisfies Record<Language, string>;
@@ -156,7 +172,7 @@ const ERROR = { en: "Error", fi: "Virhe" } satisfies Record<Language, string>;
 export function page(o: PageOptions): Response {
   const title = escapeHtml(o.title);
   const wrong = o.error ? `<p class="error" id="error" role="alert">${escapeHtml(o.error)}</p>` : "";
-  const script = o.copies ? COPY : "";
+  const script = o.script ? SCRIPT : "";
   const allowed = script && ` script-src 'sha256-${createHash("sha256").update(script).digest("base64")}';`;
   const html = `<!doctype html><html lang="${o.language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

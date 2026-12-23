@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { later, connected, fakeBank, temporaryFolder, until } from "./setup.js";
+import { later, connected, fakeBank, fileForm, temporaryFolder, until } from "./setup.js";
 
 export const COMMAND = resolve("dist/index.js");
 
@@ -62,17 +62,15 @@ export async function computer({ ready = true }: { ready?: boolean } = {}) {
     async person() {
       const first = new URL(await until("a page to open", () => opened().at(-1)));
       const get = async (show: string) => (await fetch(`${first.origin}/${show}${show.includes("?") ? "&" : "?"}t=${first.searchParams.get("t")}`, { redirect: "manual" }));
-      const send = (form: Record<string, string>) => fetch(first, { method: "POST", headers: { Origin: first.origin }, body: new URLSearchParams(form) });
+      const send = (form: Record<string, string> | FormData) => fetch(first, { method: "POST", headers: { Origin: first.origin }, body: form instanceof FormData ? form : new URLSearchParams(form) });
       return {
         first,
         get,
         send,
-        /** Registers, as the person does on Enable Banking's pages, and types the id */
+        /** Registers on Enable Banking's page, and gives our page the file that came from there */
         async registers(): Promise<string> {
-          await send({ action: "prepare" });
-          const key = /-----BEGIN PUBLIC KEY-----[^<]+-----END PUBLIC KEY-----/.exec(await (await get("?show=key")).text())?.[0] ?? "";
-          const back = /https:\/\/localhost:\d+\/bank\/back/.exec(await (await get("?show=fill")).text())?.[0] ?? "";
-          return (await send({ action: "check", id: bank.register(key, back) })).text();
+          const back = /https:\/\/localhost:\d+\/bank\/back/.exec(await (await get("?show=form")).text())?.[0] ?? "";
+          return (await send(fileForm(bank.register(back)))).text();
         },
         /** Chooses the bank, allows it there, and pastes the address that didn't open */
         async connects(name = "Danske Bank"): Promise<string> {

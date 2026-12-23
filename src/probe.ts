@@ -7,7 +7,7 @@
 import { EnableBanking, isObject, type Json, type Known, Refused } from "./bank/client.js";
 import { readBalances, readBanks, readPayments } from "./bank/read.js";
 import type { Place } from "./place.js";
-import { about, kindOfPayment, shapeOf } from "./shape.js";
+import { about, kindOfPayment, layoutOf, shapeOf } from "./shape.js";
 import type { Store } from "./store.js";
 import { Unexpected } from "./tell.js";
 import { addDays, dayOf, daysBetween } from "./units.js";
@@ -16,30 +16,44 @@ import { addDays, dayOf, daysBetween } from "./units.js";
 const problem = (err: unknown): string => (err instanceof Refused ? `refused: ${err.why}` : err instanceof Unexpected ? `not understood: ${err.got}` : "a fault in this program");
 const months = (days: number): string => (days < 45 ? "about a month" : `about ${Math.round(days / 30.4)} months`);
 
-/** How the payments of one answer are built, as shares: which fields can be relied on */
-function payments(answer: Json, today: string): string[] {
+/** How the payments of one answer are built, as shares: which fields can be relied on. `iban`: the account they're from */
+function payments(answer: Json, today: string, iban: string | undefined): string[] {
   const list = (Array.isArray(answer["transactions"]) ? answer["transactions"] : []).filter(isObject);
-  const share = (what: string, is: (t: Json) => unknown) => {
-    const n = list.filter(is).length;
-    return `${what}: ${n === 0 ? "never" : n === list.length ? "always" : n * 2 >= list.length ? "mostly" : "sometimes"}`;
+  const share = (of: Json[], what: string, is: (t: Json) => unknown) => {
+    const n = of.filter(is).length;
+    return `${what}: ${n === 0 ? "never" : n === of.length ? "always" : n * 2 >= of.length ? "mostly" : "sometimes"}`;
   };
-  const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
-  const has = (t: Json, party: string, field: string) => isObject(t[party]) && text((t[party] as Json)[field]);
+  const text = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+  const of = (t: Json, party: string, field: string): string => (isObject(t[party]) && text((t[party] as Json)[field]) ? String((t[party] as Json)[field]).replace(/\s/g, "") : "");
+  const lines = (t: Json): string[] => (Array.isArray(t["remittance_information"]) ? t["remittance_information"].filter(text) : []);
+  const most = (values: string[]): string[] => {
+    const times = new Map<string, number>();
+    for (const v of values) times.set(v, (times.get(v) ?? 0) + 1);
+    return [...times].sort(([, a], [, b]) => b - a).map(([v]) => v);
+  };
   const statuses = new Map<string, Json[]>();
   for (const t of list) statuses.set(String(t["status"]), [...(statuses.get(String(t["status"])) ?? []), t]);
-  const marks = list.flatMap((t) => (text(t["entry_reference"]) ? [String(t["entry_reference"])] : []));
-  const kinds = new Set(list.flatMap((t) => (isObject(t["bank_transaction_code"]) && text(t["bank_transaction_code"]["description"]) ? [kindOfPayment(String(t["bank_transaction_code"]["description"]))] : [])));
+  const marks = list.flatMap((t) => (text(t["entry_reference"]) ? [t["entry_reference"]] : []));
+  const kinds = new Set(list.flatMap((t) => (isObject(t["bank_transaction_code"]) && text(t["bank_transaction_code"]["description"]) ? [kindOfPayment(t["bank_transaction_code"]["description"])] : [])));
+  const sides = ([["Out", "DBIT", "creditor"], ["In", "CRDT", "debtor"]] as const).flatMap(([way, sign, other]) => {
+    const some = list.filter((t) => t["credit_debit_indicator"] === sign);
+    const unnamed = some.filter((t) => !of(t, other, "name"));
+    if (!some.length) return [];
+    return [
+      `  ${way}: ${[share(some, "the other side's name", (t) => of(t, other, "name")), share(some, "their account", (t) => of(t, `${other}_account`, "iban")), share(some, "this account in its place", (t) => iban && of(t, `${other}_account`, "iban") === iban)].join("; ")}`,
+      ...(unnamed.length ? [`  Messages without a name, the most common first:`, ...most(unnamed.map((t) => layoutOf(lines(t)))).slice(0, 8).map((l) => `    ${l || "none"}`)] : []),
+    ];
+  });
   return [
     ...[...statuses].map(([status, some]) => `  Status ${/^[A-Z]{4}$/.test(status) ? status : "unknown"}: ${about(some.length)}${some.some((t) => String(t["booking_date"] ?? t["value_date"] ?? "") > today) ? ", also with a day in the future" : ""}`),
     `  ${[
-      share("payee or payer's name", (t) => has(t, "creditor", "name") || has(t, "debtor", "name")),
-      share("their account", (t) => has(t, "creditor_account", "iban") || has(t, "debtor_account", "iban")),
-      share("message", (t) => Array.isArray(t["remittance_information"]) && t["remittance_information"].some(text)),
-      share("reference", (t) => text(t["reference_number"])),
-      share("booking day", (t) => text(t["booking_date"])),
-      share("day of purchase", (t) => text(t["transaction_date"])),
-      share("lasting mark", (t) => text(t["entry_reference"])),
+      share(list, "message", (t) => lines(t).length),
+      share(list, "reference", (t) => text(t["reference_number"])),
+      share(list, "booking day", (t) => text(t["booking_date"])),
+      share(list, "day of purchase", (t) => text(t["transaction_date"])),
+      share(list, "lasting mark", (t) => text(t["entry_reference"])),
     ].join("; ")}`,
+    ...sides,
     `  Lasting marks: ${marks.length ? (new Set(marks).size === marks.length ? "all different" : "some are the same") : "none"}`,
     `  Kinds of payments, as the bank names them: ${[...kinds].sort().slice(0, 40).join(" | ") || "none"}`,
     `  More pages: ${text(answer["continuation_key"]) ? "yes" : "no"}`,
@@ -98,9 +112,9 @@ export async function probe(store: Store, place: Place, print: (line: string) =>
     await step("payments of the last 30 days", () => bank.transactions(known, a.uid, { from: addDays(today, -30) }), (answer) => {
       const { unread } = readPayments(answer);
       if (unread) fine = false;
-      return [...payments(answer, today), `  Couldn't be read: ${about(unread)}`];
+      return [...payments(answer, today, a.iban), `  Couldn't be read: ${about(unread)}`];
     });
-    if (i === 0) await step("scheduled payments of the next 60 days", () => bank.transactions(known, a.uid, { from: today, to: addDays(today, 60), status: "SCHD" }), (answer) => payments(answer, today));
+    if (i === 0) await step("scheduled payments of the next 60 days", () => bank.transactions(known, a.uid, { from: today, to: addDays(today, 60), status: "SCHD" }), (answer) => payments(answer, today, a.iban));
     const saved = store.payments(a.n);
     const [first, last] = [saved[0]?.day, saved.at(-1)?.day];
     print(`\n=> Saved history: ${first && last ? `${months(daysBetween(first, last))} long, ${months(Math.max(0, daysBetween(first, today)))} back from now` : "none"}`);

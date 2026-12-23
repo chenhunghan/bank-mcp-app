@@ -25,7 +25,15 @@ Problems at a bank, Enable Banking, Cloudflare, GitHub or an assistant belong wi
 
 ## Your key
 
-Your registration at Enable Banking has a pair of keys, made here. You paste the public half in their form. The private half signs each request, never leaves the program, and is never shown. Whoever has it, and a permission's id, can read those accounts.
+Your registration at Enable Banking has a private key, which signs each request. Their page makes it in your browser when you press *Register*, and your browser saves it as a file, `<application id>.pem`. Their page's own script sends them only the public half (we read it in December 2026). You give the file to this program's page. It goes only to your own server, or to this program on your computer, is encrypted there like everything else, and is never shown.
+
+**This is weaker than a key that's made in the program and never leaves it.** This key was made on another site's page, went through your browser, and stays in your downloads until you delete it: perhaps also in the trash, a backup, or a folder that's synced to a cloud. We chose it because it's the way that Enable Banking's form offers first, and because the other way needed steps that are easy to get lost in. **So delete the file once the page has taken it.** The page reminds you. You don't need it again: if this program ever loses the key, you register anew.
+
+**With the file alone,** a stranger can ask Enable Banking things as your application: its name and state, and the addresses it returns to, so also your server's. They could start a permission in its name and send you the link, hoping that you allow it at your bank. What comes back from there goes to your own address and not to them, and this program refuses it, since it didn't start it. They could also make so many requests that Enable Banking closes your application.
+
+**They can't read your accounts with it.** That needs one more secret: a permission's id, which is kept here, encrypted, or the code from a permission that you just gave, which goes to your own address. Enable Banking's documentation has no request that lists permissions. Whoever has the file and such an id can read those accounts until the permission ends.
+
+**If somebody may have the file:** remove the application [at Enable Banking](https://enablebanking.com/cp/applications). The key is worth nothing after that. Then register a new one.
 
 ## What's kept
 
@@ -65,7 +73,7 @@ Everything is in `~/.bank-mcp-app` (another folder with `BANK_MCP_APP_DIR`), mod
 
 - **The key that encrypts the file is in the same folder.** That protects a copy of the file alone, and nothing more. Any program that runs as you can read both, as with your browser's cookies. Turn on your computer's disk encryption.
 - What's deleted is overwritten in the file. Copies in your backups stay.
-- The pages are served on `127.0.0.1` only, with a secret in the address, a check of the `Host` and `Origin` headers, one small script that copies texts, and nothing from elsewhere. They close an hour after they were last used. Your assistant is told that address too, in case no page opens. It works only on this computer, and an assistant that can run programs there could use it: it could end a permission or delete what's saved, but not read more than it already can.
+- The pages are served on `127.0.0.1` only, with a secret in the address, a check of the `Host` and `Origin` headers, one small script that copies texts and turns to the next page, and nothing from elsewhere. They close an hour after they were last used. Your assistant is told that address too, in case no page opens. It works only on this computer, and an assistant that can run programs there could use it: it could end a permission or delete what's saved, but not read more than it already can.
 - **The address that doesn't open.** Your bank may send you only to an `https` address. Making one on your computer would mean a certificate that browsers warn about, or one that your whole computer trusts. Both are worse than what's done here: the address is `https://localhost:52871`, nothing listens there, and you paste it in our page yourself. The code in it stays on your computer. If another program on your computer did listen there with a certificate that your browser trusts, it would see the code, but it couldn't use it without your key.
 
 ## On Cloudflare
@@ -89,4 +97,4 @@ Everything is in `~/.bank-mcp-app` (another folder with `BANK_MCP_APP_DIR`), mod
 
 ## The probe
 
-`npm run probe` prints how your bank's answers are built, to show to someone who helps. It makes at most ten requests and changes nothing. Names, amounts, dates and numbers are covered. Names of fields come through only if every word in them is on a list in `src/shape.ts`, and so do the words with which a bank names kinds of payments. A test puts two years of payments through it and checks that no name, amount, day or number comes out. Look at the text yourself before you share it all the same.
+`npm run probe` prints how your bank's answers are built, to show to someone who helps. It makes at most ten requests and changes nothing. Names, amounts, dates and numbers are covered. Names of fields come through only if every word in them is on a list in `src/shape.ts`, and so do the words with which a bank names kinds of payments. Of a payment's message it shows only the layout: words such as "korttiosto", and for the rest that there's a word or a number. A test puts two years of payments through it and checks that no name, amount, day or number comes out. Look at the text yourself before you share it all the same.

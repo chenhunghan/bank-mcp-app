@@ -96,6 +96,8 @@ interface Notes {
   job: Job;
   /** Enable Banking didn't accept the application, and when */
   refused: number;
+  /** Goes when everything is deleted, or begun anew. What was on its way then isn't saved: setup.ts */
+  round: string;
 }
 
 const month = (day: string): string => day.slice(0, 7);

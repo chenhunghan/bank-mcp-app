@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Payment } from "../src/bank/read.js";
-import { recurring } from "../src/recurring.js";
-import { recurringList } from "../src/reports.js";
+import { byPayee, recurring } from "../src/recurring.js";
+import { recurringList, upcoming } from "../src/reports.js";
 import { addDays, addMonths } from "../src/units.js";
 
 const p = (day: string, amount: number, who = "PALVELU OY", more: Partial<Payment> = {}): Payment => ({ day, amount: -amount * 1000, currency: "EUR", who, ...more });
@@ -42,6 +42,50 @@ describe("payments that come again", () => {
     const weekly = Array.from({ length: 20 }, (_, i) => p(addDays("2026-08-01", i * 7), 20 + ((i * 7919) % 90), "TORI"));
     expect(find(weekly)).toEqual([]);
     expect(find([p("2026-11-10", 5), p("2026-12-10", 5)])).toEqual([]);
+  });
+  /** Without a name, `who` is from the message */
+  const unnamed = (list: Payment[], text: (i: number) => string, other?: string) => list.map((x, i): Payment => ({ ...x, who: text(i), unnamed: true, message: text(i), ...(other && { other }) }));
+  test("without a name, the account tells that it's the same payee, whatever each message says", () => {
+    const names = ["TAMMIKUU", "HELMIKUU", "MAALISKUU"];
+    const rent = unnamed(months(9, () => 890), (i) => `VUOKRA ${names[i % 3]} ${i}`, "FI1410093000123458");
+    expect(find(rent)).toMatchObject([{ who: "VUOKRA", every: "every month", prices: [890] }]);
+    expect(byPayee(rent).map((g) => [g.who, g.payments.length])).toEqual([["VUOKRA", 9]]);
+    // No words in common: the newest one's
+    expect(find(unnamed(months(6, () => 30), (i) => ["JOOGA", "TREENI", "KERHO"][i % 3]!, "FI1410093000123458"))).toMatchObject([{ who: "KERHO", every: "every month" }]);
+  });
+  test("two payments a year apart are one payee's when they also have a word in common", () => {
+    const yearly = (...texts: string[]) => unnamed([p("2025-12-01", 45), p("2026-12-02", 48)], (i) => texts[i]!, "FI1410093000123458");
+    expect(find(yearly("JÄSENMAKSU KEVÄT", "JÄSENMAKSU SYKSY"))).toMatchObject([{ who: "JÄSENMAKSU", every: "every year", prices: [45, 48] }]);
+    expect(find(yearly("OSTO KENKÄ", "OSTO KUKKA"))).toEqual([]);
+  });
+  test("one that's on its way isn't also expected, whatever its message says", () => {
+    const other = "FI1410093000123458";
+    const rent = unnamed(months(4, () => 890), (i) => `VUOKRA ${["ELOKUU", "SYYSKUU", "LOKAKUU", "MARRASKUU"][i]}`, other).map((x) => ({ ...x, account: 1 }));
+    const next = { ...rent[0]!, day: "2027-01-08", who: "VUOKRA JOULUKUU", message: "VUOKRA JOULUKUU", status: "SCHD" };
+    const coming = (...waiting: typeof rent) => upcoming(waiting, rent, () => false, today, 30, { several: false, numbers: false });
+    expect(coming()).toContain("- about 2027-01-10: “VUOKRA” 890.00 €");
+    expect(coming(next)).toMatch(/on the way[^]*“VUOKRA JOULUKUU”/);
+    expect(coming(next)).not.toContain("Expected");
+    // Another one's payment doesn't hide it
+    expect(coming({ ...next, other: "FI2112345600000785" })).toContain("Expected");
+  });
+  test("but an account that's paid at any time collects for many shops, and those stay apart", () => {
+    const shops = unnamed(Array.from({ length: 60 }, (_, i) => p(addDays("2026-06-01", i * 3 + (i % 2)), 5 + ((i * 7919) % 60))), (i) => `KAUPPA ${"ABC"[i % 3]}`, "FI1410093000123458");
+    expect(byPayee(shops).map((g) => g.who)).toEqual(["KAUPPA A", "KAUPPA B", "KAUPPA C"]);
+    // Nor does an account join payees that the bank names
+    const named = months(6, () => 30).map((x, i): Payment => ({ ...x, who: `KAUPPA ${"ABC"[i % 3]}`, message: "Kiitos", other: "FI1410093000123458" }));
+    expect(byPayee(named)).toHaveLength(3);
+    // Also when the message has their name too, and others without a name are paid there regularly
+    const twice = named.map((x): Payment => ({ ...x, message: `Lasku ${x.who}` }));
+    expect(byPayee(twice)).toHaveLength(3);
+    expect(byPayee(sorted(twice, unnamed(months(6, () => 12), (i) => `KERHO ${i}`, "FI1410093000123458"))).map((g) => g.payments.length)).toEqual([2, 6, 2, 2]);
+  });
+  test("a payee whose name comes only sometimes is one payee", () => {
+    const other = "FI1410093000123458";
+    const all = unnamed(months(6, () => 25), () => "KUNTOSALI", other).map((x, i): Payment => (i % 2 ? { day: x.day, amount: x.amount, currency: x.currency, who: "Kuntosali", other } : x));
+    expect(byPayee(all)).toHaveLength(1);
+    expect(find(all)).toMatchObject([{ every: "every month", prices: [25] }]);
+    expect(byPayee(months(6, () => 25).map((x, i): Payment => (i % 2 ? { ...x, other } : { ...x, unnamed: true, message: x.who, other })))).toHaveLength(1);
   });
   test("a name written in different ways is one payee, and currencies aren't mixed", () => {
     const names = ["Näyttö TV 123", "NÄYTTÖ TV", "NÄYTTÖ-TV 9"];

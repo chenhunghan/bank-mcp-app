@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import { afterEach } from "vitest";
-import { newKeyPair } from "../../src/bank/app.js";
 import { EnableBanking } from "../../src/bank/client.js";
 import type { Visitor } from "../../src/bank/presence.js";
 import { openStore as openFile, thisComputer } from "../../src/files.js";
@@ -66,9 +65,8 @@ export async function parts(o: { place?: Partial<Place>; folder?: string; bank?:
 /** The person has registered an application and linked accounts */
 export async function registered(o: Parameters<typeof parts>[0] = {}) {
   const all = await parts(o);
-  all.store.setNote("app", { ...(await newKeyPair()), back: BACK });
-  const id = all.bank.register(all.setup.form()!.shown, BACK);
-  if ((await all.setup.check(id)) !== "active") throw new Error("Not registered");
+  const { id, name, text } = all.bank.register(BACK);
+  if ((await all.setup.take(text, name, BACK)) !== "active") throw new Error("Not registered");
   return { ...all, id };
 }
 
@@ -84,6 +82,14 @@ export async function connected(o: Parameters<typeof parts>[0] & { before?: (ban
   };
   if ((await connect()) !== "done") throw new Error("Not connected");
   return { ...all, connect };
+}
+
+/** The form with the file that Enable Banking's page saved, as a browser sends it */
+export function fileForm({ name, text }: { name: string; text: string | Uint8Array<ArrayBuffer> }): FormData {
+  const form = new FormData();
+  form.set("action", "file");
+  form.set("file", new File([text], name));
+  return form;
 }
 
 /** Everything on the disk, as text */

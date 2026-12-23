@@ -1,8 +1,7 @@
 /** The program's own pages, for this computer only. */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-
-const MOST_BYTES = 64 * 1024;
+import { readForm } from "../form.js";
 
 export interface Ask {
   method: string;
@@ -40,10 +39,7 @@ export async function serve(pages: Pages): Promise<{ origin: string; close: () =
 }
 
 async function answer(req: IncomingMessage, res: ServerResponse, origin: string, pages: Pages): Promise<void> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) if ((size += chunk.length) <= MOST_BYTES) chunks.push(chunk);
-  if (size > MOST_BYTES) return void res.writeHead(413).end("That's too long.");
+  const form = await readForm(req.headers["content-type"], req);
   // Joined, not resolved: resolving "//evil.example/paste" gives another host
   const url = new URL(origin + (req.url?.startsWith("/") ? req.url : "/"));
   const response = await pages({
@@ -51,7 +47,7 @@ async function answer(req: IncomingMessage, res: ServerResponse, origin: string,
     url,
     headers: Object.fromEntries(Object.entries(req.headers).flatMap(([name, value]) => (typeof value === "string" ? [[name, value]] : []))),
     ours: req.method === "POST" && req.headers.origin === origin,
-    form: new URLSearchParams(Buffer.concat(chunks).toString("utf8")),
+    form,
   });
   res.writeHead(response.status, Object.fromEntries(response.headers));
   res.end(Buffer.from(await response.arrayBuffer()));

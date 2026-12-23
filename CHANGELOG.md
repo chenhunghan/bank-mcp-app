@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.1.1...bank-mcp-app-v0.2.0) (2026-12-23)
+
+
+### Features
+
+* a pressed button says that it's working ([#5](https://github.com/chenhunghan/bank-mcp-app/issues/5)) ([c3a86fd](https://github.com/chenhunghan/bank-mcp-app/commit/c3a86fdf59282a0b3d30dd51415e023a3270a058))
+
 ## [0.1.1](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.1.0...bank-mcp-app-v0.1.1) (2026-12-23)
 
 

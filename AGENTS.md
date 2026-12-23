@@ -35,7 +35,7 @@ On a computer:
 
 On Cloudflare (`src/worker`):
 
-- `index.ts`: OAuth, limits, and which page. It passes an assistant's request on to one Durable Object, `object.ts`, which does everything else.
+- `index.ts`: OAuth, limits, and which page. It passes an assistant's request on, with only the protocol's headers (`pass-on.ts`), to one Durable Object, `object.ts`, which does everything else.
 - `vault.ts`: wrong PINs, limits, disconnected assistants.
 - `landing.ts`: `/`, the only address that a person has to know. It leads to whatever comes next: the PIN, the bank, then assistants. Never tell anyone to type a path, in the README, on a page or in a tool's answer. It tells strangers nothing more than whether a bank has been connected.
 - `settings.ts`: what's behind the PIN, and the way back from the bank's page, where the browser first brings no cookie.

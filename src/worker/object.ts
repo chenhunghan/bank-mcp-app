@@ -17,11 +17,9 @@ import { Store } from "../store.js";
 import { Sync } from "../sync.js";
 import { type Env, keysOf, newKey } from "./env.js";
 import { fetchOnce } from "./fetch-once.js";
+import { GRANT } from "./pass-on.js";
 import { type Connecting, Vault } from "./vault.js";
 import { WORDS } from "./words.js";
-
-/** Which assistant asks, added by index.ts once the sign-in was checked */
-export const GRANT = "X-Connected";
 
 /** The free plan allows 50 requests a run */
 const MOST_REQUESTS = 40;

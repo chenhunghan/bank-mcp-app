@@ -33,7 +33,7 @@ Your registration at Enable Banking has a private key, which signs each request.
 
 **They can't read your accounts with it.** That needs one more secret: a permission's id, which is kept here, encrypted, or the code from a permission that you just gave, which goes to your own address. Enable Banking's documentation has no request that lists permissions. Whoever has the file and such an id can read those accounts until the permission ends.
 
-**If somebody may have the file:** remove the application [at Enable Banking](https://enablebanking.com/cp/applications). The key is worth nothing after that. Then register a new one.
+**If somebody may have the file:** remove the application [at Enable Banking](https://enablebanking.com/cp/applications). If you have several there, it's the one whose id is the file's name. The key is worth nothing after that. Then register a new one.
 
 ## What's kept
 

@@ -49,6 +49,8 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   // Signing in there may leave them on a page that says nothing of a form
   const there = 'href="https://enablebanking.com/cp/applications"';
   expect(fill).toContain(there);
+  // Two applications of one person have names that differ in Enable Banking's list
+  expect(fill).toContain(`data-copy="bank-mcp-app ${returns ? "server" : "computer"}"`);
   // Their email is the one that this program doesn't know
   expect(fill.match(/data-copy=/g)).toHaveLength(5);
   await see(get("?show=file"), w.fileTitle);
@@ -67,7 +69,7 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   await wrong(pair().publicKey, w.isPublic);
   await wrong("-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIICVirtanen\n-----END ENCRYPTED PRIVATE KEY-----", w.isLocked);
   await wrong("Virtanen ".repeat(200_000), w.tooLarge);
-  await wrong(good.text, w.unknown, "11111111-2222-3333-4444-555555555555.pem");
+  await wrong(good.text, w.unknown("11111111"), "11111111-2222-3333-4444-555555555555.pem");
   await wrong(good.text, w.sandbox, bank.register(back, { environment: "SANDBOX" }).name);
   bank.instead = () => ({ status: 503 });
   await wrong(good.text, w.silent);
@@ -77,9 +79,10 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   // Its name doesn't say which application it's for
   expect(await see(form(fileForm({ ...good, name: "Virtanen.pem" })), w.whichTitle)).toContain(there);
   await see(get(""), w.whichTitle);
+  await see(form({ action: "look" }), w.whichTitle);
   await refuses(send({ action: "id", id: "Virtanen" }), w.whichTitle, w.notAnId);
   await refuses(send({ action: "id", id: "11111111-2222-3333-4444-555555555555" }), w.whichTitle, w.unknownId);
-  await see(form({ action: "id", id: ` ${good.id} ` }), w.linkTitle, { words: 65 });
+  await see(form({ action: "id", id: ` ${good.id} ` }), w.linkTitle, { words: 70 });
 
   // One that was made earlier, for another address
   const { redirect_urls: listed } = bank.applications.get(good.id)!;
@@ -87,16 +90,20 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   const asked = await see(form(fileForm(good)), w.addressTitle, { words: 60 });
   expect(asked).toContain(`data-copy="${back}"`);
   expect(asked).toContain(w.deleteFile);
-  expect(asked).toContain(there);
-  await refuses(send({ action: "look", from: "address" }), w.addressTitle, w.addressNotYet);
+  // Which of the person's applications: it's named, and opened itself
+  const which = `<b>${good.id.slice(0, 8)}</b>`;
+  expect(asked).toContain(`href="https://enablebanking.com/cp/applications/${good.id}/edit"`);
+  expect(asked).toContain(which);
+  await refuses(send({ action: "look", from: "address" }), w.addressTitle, w.addressNotYet(good.id));
   listed.push(back);
 
   // Linking
-  const link = await see(form({ action: "look", from: "address" }), w.linkTitle, { words: 50 });
+  const link = await see(form({ action: "look", from: "address" }), w.linkTitle, { words: 55 });
   expect(link).not.toContain(w.deleteFile);
   expect(link).toContain(there);
-  expect(await see(form(fileForm({ ...good, name: good.name.replace(".", " (1).") })), w.linkTitle, { words: 65 })).toContain(w.deleteFile);
-  await refuses(send({ action: "look" }), w.linkTitle, w.notActive);
+  expect(link).toContain(which);
+  expect(await see(form(fileForm({ ...good, name: good.name.replace(".", " (1).") })), w.linkTitle, { words: 70 })).toContain(w.deleteFile);
+  await refuses(send({ action: "look" }), w.linkTitle, w.notActive(good.id));
   bank.applications.get(good.id)!.active = true;
   await see(form({ action: "look" }), w.whichBank);
 
@@ -156,7 +163,10 @@ export async function everyBankPage(walk: Walk): Promise<void> {
 
   await see(get("?show=delete"), w.deleteTitle);
   const gone = await see(send({ action: "delete" }), w.deleted);
-  expect(gone).toContain("https://enablebanking.com/cp/applications");
+  expect(gone).toContain(`https://enablebanking.com/cp/applications/${good.id}/remove`);
+  expect(gone).toContain(which);
+  // A page that was still open has nothing left to look at
+  await see(form({ action: "look" }), w.mayThey, { words: 45 });
   await see(get(""), w.mayThey, { words: 45 });
 }
 

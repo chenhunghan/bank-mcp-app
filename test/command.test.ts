@@ -116,6 +116,8 @@ describe("the command", () => {
     const run = await pc.run(["reset"]);
     expect(run).toMatchObject({ code: 0, stdout: expect.stringContaining("Everything saved is deleted from") });
     expect(run.stdout).not.toContain("It isn't certain");
+    // Which of the person's applications is left there
+    expect(run.stdout).toContain(`Your application ${[...pc.bank.applications.keys()][0]} at Enable Banking stays`);
     expect([...pc.bank.sessions.values()].map((s) => s.ended)).toEqual(["CLOSED_SESSION"]);
     expect(openStore(pc.folder).accounts()).toEqual([]);
     writeFileSync(join(pc.folder, "data.sqlite"), "x".repeat(8192));

@@ -4,7 +4,7 @@
  * differs (local/, worker/settings.ts), and how the bank's page gets back here.
  */
 import packageJson from "../package.json" with { type: "json" };
-import type { NotAKey } from "./bank/app.js";
+import { idIn, type NotAKey } from "./bank/app.js";
 import { Refused } from "./bank/client.js";
 import type { Visitor } from "./bank/presence.js";
 import { ask as detail, choices, copyRows, escapeHtml, field, fileField, goOut, type Language, page, type PageOptions, pick, TICK } from "./html.js";
@@ -51,6 +51,10 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
   const step = (n: number): { step: [number, number] } => ({ step: [n, STEPS] });
   const settings = ask.home ? quiet(ask.home.settings, w.back) : "";
 
+  const { form: sent } = ask;
+  /** Which of the person's applications at Enable Banking is meant */
+  const id = () => store.note("app")?.id ?? "";
+
   const intro = () =>
     show({
       title: w.mayThey,
@@ -65,7 +69,8 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       title: w.form,
       script: true,
       body: `${list(w.formSteps)}${copyRows(w, [
-        ["Application name", packageJson.name],
+        // Nothing goes by it, but it tells two of them apart in their list
+        ["Application name", `${packageJson.name} ${ask.home ? "server" : "computer"}`],
         ["Allowed redirect URLs", ask.back],
         ["Application description", w.description],
         ["Email for data protection matters", w.formEmail, "typed"],
@@ -93,10 +98,10 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       title: w.addressTitle,
       script: true,
       ...(error && { error, status: 400 }),
-      body: `${taken}${copyRows(w, [["Allowed redirect URLs", ask.back]])}${list(w.addressSteps)}${end(press("look", w.addressSaved, "go", { from: "address" }), detail(w.addressWhy, w.addressWhyMore), quiet(at("file"), w.otherFile))}`,
+      body: `${taken}${copyRows(w, [["Allowed redirect URLs", ask.back]])}${list(w.addressSteps(id()))}${end(press("look", w.addressSaved, "go", { from: "address" }), detail(w.addressWhy, w.addressWhyMore), quiet(at("file"), w.otherFile))}`,
     });
   const linking = (error?: string) =>
-    show({ ...step(4), title: w.linkTitle, ...(error && { error, status: 400 }), body: `${taken}${list(w.linkSteps)}${end(press("look", w.linked, "go"), detail(w.linkSame, w.linkSameMore), settings)}` });
+    show({ ...step(4), title: w.linkTitle, ...(error && { error, status: 400 }), body: `${taken}${list(w.linkSteps(id()))}${end(press("look", w.linked, "go"), detail(w.linkSame, w.linkSameMore), settings)}` });
 
   /** `from`: the page that asks for it, to say there what's wrong */
   const checked = (is: Checked | NotAKey | "which", from: (error: string) => Response): Response => {
@@ -106,15 +111,15 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       case "active":
         return to(at("banks", more));
       case "inactive":
-        return from === linking ? linking(w.notActive) : to(at("link", more));
+        return from === linking ? linking(w.notActive(id())) : to(at("link", more));
       case "address":
-        return from === address ? address(w.addressNotYet) : to(at("address", more));
+        return from === address ? address(w.addressNotYet(id())) : to(at("address", more));
       case "which":
         return to(at("which"));
       case "busy":
         return to(ask.to(""));
       case "unknown":
-        return before ? refused() : from(from === which ? w.unknownId : w.unknown);
+        return before ? refused() : from(from === which ? w.unknownId : w.unknown(idIn(sent?.get("file name") ?? "") ?? ""));
       default:
         return from({ sandbox: w.sandbox, silent: w.silent, "not-an-id": w.notAnId, certificate: w.isCertificate, public: w.isPublic, locked: w.isLocked, other: w.notTheKey }[is]);
     }
@@ -198,7 +203,6 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
     if (ask.path === "back" && ask.returns) return ended(await setup.finish(ask.query, ask.visitor));
     if (ask.path !== "") return new Response("Not found", { status: 404 });
 
-    const { form: sent } = ask;
     switch (sent?.get("action")) {
       case "stop":
         return show({ title: w.stopped, body: `<p>${w.close}</p>` });
@@ -211,6 +215,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       case "id":
         return checked(await setup.check(ask.back, sent.get("id") ?? ""), which);
       case "look":
+        if (setup.registered() !== "yes") return to(ask.to(""));
         return checked(await setup.check(ask.back), sent.get("from") === "address" ? address : linking);
       case "start":
         return to((await setup.start(sent.get("bank") ?? "", ask.language, ask.visitor)) ? at("allow") : at("banks"));
@@ -227,8 +232,10 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
         const bank = bankOf(sent.get("n"));
         return bank ? gone(w.disconnected(bank.name), await setup.disconnect(bank.n)) : to(ask.to(""));
       }
-      case "delete":
-        return gone(w.deleted, await setup.deleteAll(), detail(w.alsoThere, `${w.alsoThereMore}${ask.home ? ` ${ask.home.deletedMore}` : ""}`));
+      case "delete": {
+        const there = w.alsoThereMore(id());
+        return gone(w.deleted, await setup.deleteAll(), detail(w.alsoThere, `${there}${ask.home ? ` ${ask.home.deletedMore}` : ""}`));
+      }
     }
 
     const wanted = ask.query.get("show");

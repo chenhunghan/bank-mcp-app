@@ -1,6 +1,7 @@
 /** What assistants meet: OAuth, the tools, and the same answers as from a person's own computer. */
 import { describe, expect, test } from "vitest";
 import { MOST_BYTES } from "../../src/bank/send.js";
+import { passOn } from "../../src/worker/pass-on.js";
 import { SALARY_ACCOUNT } from "../emulator/payments.js";
 import { computer } from "../support/computer.js";
 import { field, heading, PIN, server } from "../support/server.js";
@@ -18,7 +19,10 @@ describe("connecting", () => {
     const metadata = (await (await fetch(`${at.origin}/.well-known/oauth-authorization-server`)).json()) as { registration_endpoint: string };
     expect(metadata.registration_endpoint).toBe(`${at.origin}/register`);
     expect((await at.get("/nothing")).status).toBe(404);
-    expect(await (await at.get("/muse.md")).text()).toContain(`${at.origin}/mcp`);
+    const guide = await (await at.get("/muse.md")).text();
+    expect(guide).toContain(`${at.origin}/mcp`);
+    // Access lasts an hour, so an assistant that never refreshes it would be out
+    expect(guide).toContain(`\`${at.origin}/token\`, for exchanging the code after sign-in and for refreshing access later, never for registering`);
   });
 
   test("another browser can't allow what this one was asked, and a second press connects nothing more", async () => {
@@ -108,6 +112,22 @@ describe("the same as on a person's own computer", () => {
       const [a, b] = await Promise.all([mine, theirs].map((client) => client.callTool({ name, arguments: args ?? {} })));
       expect({ name, args, ...same(b) }).toEqual({ name, args, ...same(a) });
     }
+  });
+
+  test("an assistant that speaks the newest protocol gets it", async () => {
+    const at = await server();
+    await at.connectBank();
+    // Without this the client asks for the old one, and with it goes back to that when the server refuses the new one
+    const client = await at.assistant(undefined, { versionNegotiation: { mode: "auto" } });
+    expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+    expect((await client.listTools()).tools.length).toBeGreaterThan(5);
+    expect(await call(client, "bank_payments", { search: "pilvi" })).toContain("PILVI VAKUUTUS OY");
+  });
+
+  test("what's passed on of a request is the protocol's, never the token or a cookie", () => {
+    const sent = { Accept: "application/json", "Content-Type": "application/json", "Last-Event-ID": "7", "Mcp-Method": "tools/call", "Mcp-Name": "bank_paid", "MCP-Protocol-Version": "2026-07-28" };
+    const others = { Authorization: "Bearer a:b:c", Cookie: "session=1", "X-Connected": "made-up", "X-Mcp-Other": "1", "CF-Connecting-IP": "192.0.2.7", "User-Agent": "Test" };
+    expect(Object.fromEntries(passOn(new Headers({ ...sent, ...others }), "b"))).toEqual(Object.fromEntries(new Headers({ ...sent, "X-Connected": "b" })));
   });
 
   test("connecting a bank: an address, and no way around the PIN", async () => {

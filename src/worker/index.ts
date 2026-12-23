@@ -10,7 +10,7 @@ import { type Env, mine } from "./env.js";
 import { grantOf, refreshTokenOf } from "./grants.js";
 import { landing } from "./landing.js";
 import { museGuide } from "./muse.js";
-import { GRANT } from "./object.js";
+import { passOn } from "./pass-on.js";
 import { ownPages } from "./settings.js";
 import { addressOf } from "./view.js";
 
@@ -34,13 +34,7 @@ type Handler = ExportedHandler<Env> & { fetch: NonNullable<ExportedHandler<Env>[
 const mcp: Handler = {
   async fetch(request, env, ctx) {
     const grant = grantOf((ctx as ExecutionContext & { auth?: { token?: string } }).auth?.token) ?? "";
-    // The object needs none of the assistant's other headers, least of all its token
-    const headers = new Headers({ [GRANT]: grant });
-    for (const name of ["Accept", "Content-Type", "MCP-Protocol-Version", "MCP-Session-Id", "Last-Event-ID"]) {
-      const value = request.headers.get(name);
-      if (value !== null) headers.set(name, value);
-    }
-    const answer = await mine(env).fetch(new Request(request.url, { method: request.method, headers, body: request.body }));
+    const answer = await mine(env).fetch(new Request(request.url, { method: request.method, headers: passOn(request.headers, grant), body: request.body }));
     if (answer.status !== 401) return answer;
     return Response.json({ error: "invalid_token", error_description: "This app was disconnected" }, { status: 401, headers: { "WWW-Authenticate": 'Bearer error="invalid_token"' } });
   },

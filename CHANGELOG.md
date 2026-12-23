@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.1.0...bank-mcp-app-v0.1.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* let assistants speak the newest protocol, 2026-07-28 ([df3570e](https://github.com/chenhunghan/bank-mcp-app/commit/df3570ea7d632d80b5f02f2b5d76751cbea0b9c6))
+* say which application at Enable Banking is meant ([#3](https://github.com/chenhunghan/bank-mcp-app/issues/3)) ([df3570e](https://github.com/chenhunghan/bank-mcp-app/commit/df3570ea7d632d80b5f02f2b5d76751cbea0b9c6))
+* tell Muse that access is refreshed at /token too ([df3570e](https://github.com/chenhunghan/bank-mcp-app/commit/df3570ea7d632d80b5f02f2b5d76751cbea0b9c6))
+
 ## 0.1.0 (2026-12-23)
 
 

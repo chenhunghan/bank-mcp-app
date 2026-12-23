@@ -1,0 +1,305 @@
+/** When the bank is asked, and what's done with its answers and its refusals. */
+import { describe, expect, test } from "vitest";
+import { LIMITS } from "../src/sync.js";
+import { addDays, dayOf } from "../src/units.js";
+import { AT_PAGE, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
+
+const READS = /^\/accounts\//;
+const PAYMENTS = /\/transactions$/;
+
+describe("after a consent", () => {
+  test("fetches the whole history at once, page by page, and knows where it begins", async () => {
+    const { bank, store } = await connected();
+    const [salary, savings] = store.accounts();
+    const firsts = bank.asks(PAYMENTS).filter((h) => !h.query.has("continuation_key"));
+    expect(firsts.map((h) => h.query.get("strategy"))).toEqual(["longest", "longest"]);
+    expect(bank.asks(PAYMENTS).length).toBeGreaterThan(5);
+    expect(store.payments(salary!.n)).toHaveLength(bank.accounts[0]!.payments.filter((p) => !p.status).length);
+    expect(salary!.covered).toEqual([{ from: bank.accounts[0]!.payments.at(-1)!.day, to: dayOf(Date.now()) }]);
+    expect(salary!.waiting.map((p) => p.status)).toEqual(["PDNG", "SCHD"]);
+    expect(savings).toMatchObject({ label: "Säästötili", kind: "Savings account", balances: [{ amount: 7420000 }] });
+    expect(store.banks()[0]).toMatchObject({ name: "Danske Bank", scheduled: true });
+    expect(store.note("job")).toBeUndefined();
+  });
+
+  test("tells the bank that the person is there, truthfully, and keeps nothing of that", async () => {
+    const { bank, folder, sync, pass } = await connected();
+    const reads = bank.asks(READS);
+    expect(new Set(reads.map((h) => h.headers["psu-ip-address"]))).toEqual(new Set(["192.0.2.7"]));
+    expect(reads[0]!.headers["psu-user-agent"]).toBe("Mozilla/5.0 (test)");
+    expect(onDisk(folder)).not.toContain("192.0.2.7");
+    // A question from an assistant isn't the person at our page
+    pass(4);
+    await sync.ready();
+    const later = bank.asks(READS).slice(reads.length);
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.flatMap((h) => Object.keys(h.headers).filter((n) => n.startsWith("psu-")))).toEqual([]);
+  });
+
+  test("the button to fetch the newest doesn't start it over, and nor does another bank", async () => {
+    const { bank, setup, store, sync } = await registered();
+    const go = bank.hold(/^\/accounts\//);
+    const connect = async (name: string) => {
+      await setup.start(name, "en", AT_PAGE);
+      return setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, AT_PAGE);
+    };
+    expect(await connect("Danske Bank")).toBe("done");
+    const until = store.note("job")!.until;
+    expect(await setup.refresh(1, AT_PAGE)).toBe(true);
+    go();
+    await sync.going();
+    expect(store.payments(1).length).toBeGreaterThan(800);
+    expect(bank.asks(PAYMENTS).filter((h) => h.query.has("date_from"))).toEqual([]);
+    expect(until - Date.now()).toBeGreaterThan(LIMITS.refreshMs);
+  });
+
+  test("a question just after the person was at our page isn't theirs", async () => {
+    const { bank, sync, setup, pass } = await connected();
+    pass(4);
+    await setup.refresh(1, AT_PAGE);
+    await sync.going();
+    const reads = bank.asks(READS).length;
+    expect(bank.asks(READS).at(-1)!.headers["psu-ip-address"]).toBe("192.0.2.7");
+    // Soon after, and with something to fetch
+    pass(0.02);
+    bank.instead = () => undefined;
+    await sync.ready(true);
+    expect(bank.asks(READS)).toHaveLength(reads);
+  });
+
+  test("a question meanwhile waits a little, and the answer says that more is coming", async () => {
+    const { bank, setup, sync, store } = await registered();
+    await setup.start("Danske Bank", "en", UNKNOWN);
+    const go = bank.hold(PAYMENTS);
+    await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, UNKNOWN);
+    expect(store.note("job")!.items).toHaveLength(4);
+    go();
+    await sync.ready();
+    expect(store.note("job")).toBeUndefined();
+  });
+
+  test("what broke off goes on from the same page, also in another process", async () => {
+    let hung = false;
+    const { bank, store, folder } = await connected({
+      place: { runs: { most: 3, again: () => undefined } },
+    });
+    // The first run has ended after three requests
+    expect(store.note("job")!.items[0]).toMatchObject({ what: "payments", pages: 3 });
+    bank.instead = (h) => {
+      if (!PAYMENTS.test(h.path) || hung) return undefined;
+      hung = true;
+      return "hang up";
+    };
+    const other = await parts({ folder, bank });
+    await other.sync.run();
+    expect(hung).toBe(true);
+    expect(other.store.note("job")).toBeUndefined();
+    expect(other.store.payments(1)).toHaveLength(bank.accounts[0]!.payments.filter((p) => !p.status).length);
+    const keys = bank.asks(PAYMENTS).map((h) => `${h.path} ${h.query.get("continuation_key")}`);
+    // Only the one that broke off was asked again
+    expect(keys.length - new Set(keys).size).toBe(1);
+  });
+
+  test("one that never finished keeps what came, and the next question fills in the last months", async () => {
+    const { bank, store, sync, pass } = await connected({ place: { runs: { most: 3, again: () => undefined } } });
+    pass(2);
+    // Too late for long history, and `runs` no longer matters for the few that are left
+    for (let i = 0; i < 4; i++) await sync.ready();
+    const [salary] = store.accounts();
+    const back = addDays(dayOf(Date.now()), -LIMITS.backDays);
+    expect(salary!.covered[0]!.from).toBe(back);
+    expect(store.payments(1).length).toBeGreaterThan(150);
+    const recent = bank.accounts[0]!.payments.filter((p) => !p.status && p.day >= addDays(back, 5));
+    expect(store.payments(1, addDays(back, 5))).toHaveLength(recent.length);
+  });
+});
+
+describe("a question", () => {
+  test("uses what was fetched for three hours, then asks for the last days only", async () => {
+    const { bank, sync, store, pass } = await connected();
+    const count = bank.asks(READS).length;
+    pass(2.9);
+    await sync.ready();
+    expect(bank.asks(READS)).toHaveLength(count);
+    pass(0.2);
+    bank.accounts[0]!.payments.unshift({ day: dayOf(Date.now()), amount: "-5.00", who: "UUSI" });
+    await sync.ready();
+    const asked = bank.asks(READS).slice(count);
+    expect(asked.map((h) => h.path.split("/").at(-1))).toEqual(["balances", "transactions", "balances", "transactions"]);
+    expect(asked[1]!.query.get("date_from")).toBe(addDays(dayOf(Date.now()), -10));
+    expect(store.payments(1).at(-1)).toMatchObject({ who: "UUSI", amount: -5000 });
+    expect(store.payments(1)).toHaveLength(bank.accounts[0]!.payments.filter((p) => !p.status).length);
+  });
+
+  test("never makes the bank answer more than four times a day without the person", async () => {
+    const { bank, sync, pass } = await connected({ visitor: UNKNOWN });
+    for (let hour = 0; hour < 23.5; hour += 0.5) {
+      pass(0.5);
+      await sync.ready(true);
+    }
+    // Once after the consent, and three times more
+    const firsts = bank.asks(PAYMENTS).filter((h) => !h.query.has("continuation_key") && h.path === bank.asks(PAYMENTS)[0]!.path);
+    expect(firsts).toHaveLength(4);
+    pass(1);
+    await sync.ready(true);
+    expect(bank.asks(PAYMENTS).filter((h) => !h.query.has("continuation_key") && h.path === bank.asks(PAYMENTS)[0]!.path)).toHaveLength(5);
+  });
+
+  test("the newest: not again within 15 minutes", async () => {
+    const { bank, sync, pass } = await connected();
+    const count = bank.asks(READS).length;
+    pass(0.2);
+    await sync.ready(true);
+    expect(bank.asks(READS)).toHaveLength(count);
+    pass(0.1);
+    await sync.ready(true);
+    expect(bank.asks(READS).length).toBeGreaterThan(count);
+  });
+
+  test("nothing is asked while nobody asks", async () => {
+    const { bank, pass } = await connected();
+    const count = bank.heard.length;
+    pass(48);
+    await new Promise((done) => setTimeout(done, 200));
+    expect(bank.heard).toHaveLength(count);
+  });
+
+  test("after months away: fetches 88 days, and knows what's missing", async () => {
+    const { store, sync, pass, now } = await connected();
+    const last = dayOf(now());
+    pass(24 * 120);
+    await sync.ready();
+    const today = dayOf(now());
+    expect(store.accounts()[0]!.covered).toEqual([{ from: expect.any(String), to: last }, { from: addDays(today, -88), to: today }]);
+  });
+});
+
+describe("a bank that says no", () => {
+  const answers = (error: string, status = 400) => ({ status, body: JSON.stringify({ message: "Testi Testinen FI2112345600000785", error }) });
+
+  test("too often: left alone for six hours, or longer when it says so", async () => {
+    const { bank, sync, store, pass } = await connected();
+    pass(4);
+    bank.instead = (h) => (READS.test(h.path) ? answers("ASPSP_RATE_LIMIT_EXCEEDED", 429) : undefined);
+    const count = bank.asks(READS).length;
+    await sync.ready();
+    expect(bank.asks(READS)).toHaveLength(count + 1);
+    for (let i = 0; i < 5; i++, pass(1)) await sync.ready(true);
+    expect(bank.asks(READS)).toHaveLength(count + 1);
+    bank.instead = (h) => (READS.test(h.path) ? { ...answers("ASPSP_RATE_LIMIT_EXCEEDED", 429), headers: { "Retry-After": "36000" } } : undefined);
+    pass(2);
+    await sync.ready();
+    pass(9);
+    await sync.ready();
+    expect(bank.asks(READS)).toHaveLength(count + 2);
+    expect(store.payments(1).length).toBeGreaterThan(100);
+  });
+
+  test.each(["EXPIRED_SESSION", "REVOKED_SESSION", "CLOSED_SESSION"] as const)("the consent has ended (%s): asks no more, and keeps what's saved", async (error) => {
+    const { bank, sync, store, pass } = await connected();
+    pass(4);
+    for (const s of bank.sessions.values()) s.ended = error;
+    const count = bank.asks(READS).length;
+    await sync.ready();
+    pass(4);
+    await sync.ready();
+    expect(bank.asks(READS)).toHaveLength(count + 1);
+    expect(store.banks()[0]!.session).toBeUndefined();
+    expect(store.payments(1).length).toBeGreaterThan(100);
+  });
+
+  test("the application isn't accepted: asks once, and again after a while", async () => {
+    const { bank, sync, store, pass } = await connected();
+    pass(4);
+    const app = [...bank.applications];
+    bank.applications.clear();
+    const count = bank.asks(READS).length;
+    await sync.ready();
+    await sync.ready(true);
+    expect(bank.asks(READS)).toHaveLength(count + 1);
+    expect(store.note("refused")).toBeDefined();
+    bank.applications = new Map(app);
+    pass(1);
+    await sync.ready(true);
+    expect(store.note("refused")).toBeUndefined();
+  });
+
+  test("only for the person: doesn't ask again until they're at our page", async () => {
+    const { bank, sync, setup, store, pass } = await connected();
+    bank.instead = (h) => (READS.test(h.path) && !h.headers["psu-ip-address"] ? answers("PSU_HEADER_NOT_PROVIDED", 422) : undefined);
+    pass(4);
+    await sync.ready();
+    expect(store.banks()[0]!.attended).toBe(true);
+    const count = bank.asks(READS).length;
+    pass(4);
+    await sync.ready();
+    expect(bank.asks(READS)).toHaveLength(count);
+    expect(await setup.refresh(1, AT_PAGE)).toBe(true);
+    await sync.going();
+    expect(store.accounts()[0]!.paymentsAt).toBeGreaterThan(Date.now() + 7 * 3_600_000);
+  });
+
+  test("not that far back: asks for thirty days instead", async () => {
+    const { bank, sync, store, pass, now } = await connected();
+    pass(24 * 60);
+    bank.instead = (h) => (PAYMENTS.test(h.path) && (h.query.get("date_from") ?? "") < addDays(dayOf(now()), -40) ? answers("WRONG_TRANSACTIONS_PERIOD", 422) : undefined);
+    await sync.ready();
+    expect(store.accounts()[0]!.covered.at(-1)).toEqual({ from: addDays(dayOf(now()), -30), to: dayOf(now()) });
+    expect(store.accounts()[0]!.failed).toBeUndefined();
+  });
+
+  test("it fails: one more try, then not before ten minutes", async () => {
+    const { bank, sync, store, pass } = await connected();
+    pass(4);
+    bank.instead = (h) => (READS.test(h.path) ? answers("ASPSP_ERROR", 500) : undefined);
+    const count = bank.asks(READS).length;
+    await sync.ready();
+    await sync.ready();
+    // Two accounts, twice each
+    expect(bank.asks(READS)).toHaveLength(count + 4);
+    expect(store.accounts()[0]).toMatchObject({ failed: { why: "bank" } });
+    expect(store.payments(1).length).toBeGreaterThan(100);
+  });
+
+  test("an answer that's something else saves nothing", async () => {
+    const { bank, sync, store, pass } = await connected();
+    pass(4);
+    const before = store.payments(1);
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { body: "{}" } : undefined);
+    await sync.ready();
+    expect(store.accounts()[0]).toMatchObject({ failed: { why: "odd" } });
+    expect(store.payments(1)).toEqual(before);
+  });
+
+  test("an empty list where payments were isn't believed", async () => {
+    const { bank, sync, store, pass } = await connected();
+    pass(4);
+    const before = store.payments(1);
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { body: JSON.stringify({ transactions: [], continuation_key: null }) } : undefined);
+    await sync.ready();
+    expect(store.payments(1)).toEqual(before);
+    expect(store.accounts()[0]).toMatchObject({ failed: { why: "odd" } });
+  });
+
+  test("pages that go round in circles end", async () => {
+    const { bank, sync, store, pass } = await connected();
+    pass(4);
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { body: JSON.stringify({ transactions: [], continuation_key: "again" }) } : undefined);
+    const count = bank.asks(PAYMENTS).length;
+    await sync.ready();
+    expect(bank.asks(PAYMENTS).length - count).toBe(4);
+    expect(store.note("job")).toBeUndefined();
+  });
+});
+
+test("the person disconnects while the bank answers: nothing is saved", async () => {
+  const { bank, sync, setup, store, pass } = await connected();
+  pass(4);
+  const go = bank.hold(READS);
+  const asking = sync.ready();
+  while (bank.asks(READS).at(-1)?.headers["psu-ip-address"]) await new Promise((done) => setTimeout(done, 10));
+  const gone = setup.disconnect(1);
+  go();
+  await Promise.all([asking, gone]);
+  expect([store.accounts(), store.banks(), store.payments(1), store.note("job")]).toEqual([[], [], [], undefined]);
+});

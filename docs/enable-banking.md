@@ -1,0 +1,65 @@
+# Enable Banking and the banks behind it
+
+What this program relies on, and where each fact comes from. Read in December 2026.
+
+- **D**: [Enable Banking's documentation](https://enablebanking.com/docs/) and its [API reference](https://enablebanking.com/docs/api/reference/)
+- **T**: [its terms](https://enablebanking.com/terms/)
+- **P**: its public control panel page, whose texts are in the page's own script
+- **B**: Danske Bank's [public API documentation](https://developers.danskebank.com), as an example of what a bank's own interface has
+- **O**: other people's open projects, listed at the end
+- **G**: a guess
+
+Nobody has yet run this program against the real service. `npm run probe` is for that.
+
+## Registering (T, D, P)
+
+- Anyone can sign up with an email address, and gets a link by mail. A new application asks for: Sandbox or Production, who makes the key, a name, the addresses to return to, and for Production also a description, an email for data protection matters, and addresses of a privacy notice and terms.
+- "Generate outside the browser and import public certificate" takes a public key or a certificate in PEM format. A bare public key (`BEGIN PUBLIC KEY`), RSA with 2048 bits, is what one other project uses in production (O).
+- For Production a return address must be `https`. The registered address and the one in a request must be the same.
+- **Restricted mode**: "Activate by linking accounts". The person signs in at their bank from the control panel and links accounts. After that the application gives only those, free and without a contract. An account that isn't linked is left out, so the list can be empty.
+- An application is said to be for "evaluation purposes or for the personal use of private individuals", and only for accounts of the person who linked them. `usage: "ORGA"` is a company's account: this program refuses it.
+
+## Asking (D)
+
+- Each request has a JWT signed with the application's key: RS256, `iss: enablebanking.com`, `aud: api.enablebanking.com`, `kid` the application's id, at most 24 hours long. Ours last 10 minutes.
+- `GET /application`: whether it's active, its environment and return addresses. The pages check these.
+- `GET /aspsps?country=FI`: the banks, how long a consent can last, and which headers about the person each needs.
+- `POST /auth` gives the address of the bank's page. `POST /sessions` trades the code for a consent with its accounts. `DELETE /sessions/{id}` ends it.
+- `GET /accounts/{uid}/balances`, `GET /accounts/{uid}/transactions`. An account's `uid` is new at each consent. `identification_hash` stays the same.
+- Transactions come in pages with a `continuation_key`. **A page can be empty and still not be the last.**
+- `entry_reference` is a payment's lasting mark, but banks may leave it out or change it. That's why merging goes by day and amount (`src/merge.ts`).
+- Errors have a name in `error`. Go by that, not by the status.
+
+## How often, and how far back (D)
+
+- Many banks allow about 4 fetches a day for each account when the person isn't there. After `ASPSP_RATE_LIMIT_EXCEEDED`: wait 6 hours.
+- Headers that begin with `Psu-` say that the person is there, and then that limit doesn't apply. All that a bank needs, or none: a part of them is an error (`PSU_HEADER_NOT_PROVIDED`). "If the application itself triggers data fetching … no PSU headers should be provided. If a user triggers the data fetching …, the PSU headers of that user should be included."
+- Long history is there for about an hour after the consent. Later, many banks give 90 days. `strategy=longest` asks for as much as there is.
+
+**Why a question through an assistant has no such headers.** The person did ask. But what reaches this program comes from the assistant's company: its address, not the person's, and no browser. Sending that would be false, and leaving something out isn't allowed. Remembering the address from an earlier visit would be false too. So a question counts as "not there", and the program is built for four times a day.
+
+## Payments that haven't happened yet (D)
+
+The reference lists these states: `BOOK` booked, `PDNG` pending, `HOLD` on hold, `SCHD` scheduled, `CNCL` cancelled, `RJCT` rejected, `OTHR` other. `transaction_status` asks for one kind. It doesn't say which banks give `SCHD`.
+
+## E-invoices
+
+- Enable Banking's interface has nothing for e-invoices (D). No bank's interface for account information that we've read has either. PSD2 obliges banks to give balances and payments, and an invoice that hasn't been approved is neither.
+- In Finland an e-invoice goes from the sender through the banks' or operators' own network to the person's online bank. Only that bank's own app shows it.
+- **After approval** an e-invoice is a payment with a due date. That's what a bank could give as scheduled.
+- **Danske Bank** (B): its own interface for account information has `scheduled-payments` and `standing-orders`, apart from `transactions`. A licensed company may read those for 15 minutes after it has read accounts, balances or transactions. Among the statuses of a transaction are `BOOK`, `PDNG`, `INFO`, `FUTR` and `RJCT`. It has no e-invoices. Whether Enable Banking asks Danske Bank for the scheduled ones and passes them on isn't documented. The probe asks for exactly that, with `transaction_status=SCHD`.
+- After payment, a bank may name the kind of payment ("E-LASKU"). Which words each bank uses is a guess (G) until the probe has shown them.
+
+## More about that example
+
+- Danske Bank is offered for private people in Finland, with consents of up to 180 days (O, from Enable Banking's list).
+- History: "up to 25 months if you retrieve it directly after the consent has been created", later 90 days (B). So the program begins at once after the consent, with the payments before the balances.
+- It also has an MCP service of its own, announced in October 2026. It's for its Premium APIs, and asks for an organisation that is a customer, with an agreement and a certificate (B). It isn't for a private person.
+
+## Other people's projects
+
+All three are MIT and read an own account through Enable Banking. We took facts and ideas from them, and no code.
+
+- [noskillish/bankmcp](https://github.com/noskillish/bankmcp): registering in restricted mode, a bare public key in production, and the list of banks
+- [gandle-on/finance](https://github.com/gandle-on/finance): on Cloudflare, with payments kept there
+- [jmccrosky/enablebanking-mcp](https://github.com/jmccrosky/enablebanking-mcp): the smallest way to do it

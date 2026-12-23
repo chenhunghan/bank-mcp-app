@@ -1,0 +1,62 @@
+import { describe, expect, test } from "vitest";
+import type { Payment } from "../src/bank/read.js";
+import { cover, merge } from "../src/merge.js";
+
+const p = (day: string, amount = -1000, more: Partial<Payment> = {}): Payment => ({ day, amount, currency: "EUR", who: "KAUPPA", ...more });
+const today = "2026-12-23";
+const days = (list: Payment[]) => list.map((x) => x.day.slice(5)).sort();
+const covered = [{ from: "2026-01-01", to: "2026-12-20" }];
+
+describe("putting new payments beside the saved ones", () => {
+  test("a complete answer replaces its days, so a payment whose text the bank changed isn't there twice", () => {
+    const saved = [p("2026-12-01"), p("2026-12-18", -1000, { who: "KAUP" })];
+    const { payments, covered: now, fine } = merge(saved, covered, { booked: [p("2026-12-18"), p("2026-12-22")], from: "2026-12-10", today, complete: true });
+    expect(payments).toEqual([p("2026-12-01"), p("2026-12-18"), p("2026-12-22")]);
+    expect(now).toEqual([{ from: "2026-01-01", to: today }]);
+    expect(fine).toBe(true);
+  });
+
+  test("at the edge, where the bank may count days otherwise, nothing is lost or doubled", () => {
+    const saved = [p("2026-12-09"), p("2026-12-10"), p("2026-12-11", -5), p("2026-12-12", -7)];
+    // The bank goes by another day: it leaves one of the 11th out, and gives one of the 9th
+    const booked = [p("2026-12-09"), p("2026-12-10"), p("2026-12-12", -7), p("2026-12-15")];
+    expect(days(merge(saved, covered, { booked, from: "2026-12-10", today, complete: true }).payments)).toEqual(["12-09", "12-10", "12-11", "12-12", "12-15"]);
+  });
+
+  test("two equal payments on one day are two", () => {
+    const twice = [p("2026-12-10"), p("2026-12-10")];
+    const all = merge([p("2026-12-10")], covered, { booked: twice, from: "2026-12-10", today, complete: true }).payments;
+    expect(all).toHaveLength(2);
+    expect(merge(all, covered, { booked: twice, from: "2026-12-10", today, complete: true }).payments).toHaveLength(2);
+  });
+
+  test("nor is one whose text changed doubled at the edge: the newer text stays", () => {
+    const { payments } = merge([p("2026-12-10", -5, { who: "KAUP" }), p("2026-12-10", -6)], covered, { booked: [p("2026-12-10", -5)], from: "2026-12-10", today, complete: true });
+    expect(payments).toEqual([p("2026-12-10", -6), p("2026-12-10", -5)]);
+  });
+
+  test("an empty answer where there were payments is a failure", () => {
+    const saved = [p("2026-12-01"), p("2026-12-18")];
+    expect(merge(saved, covered, { booked: [], from: "2026-12-10", today, complete: true })).toEqual({ payments: saved, covered, fine: false });
+    expect(merge([p("2026-12-01")], covered, { booked: [], from: "2026-12-10", today, complete: true })).toMatchObject({ fine: true, covered: [{ from: "2026-01-01", to: today }] });
+  });
+
+  test("a shorter answer than was asked for doesn't remove what's older", () => {
+    const saved = [p("2026-10-01"), p("2026-11-01")];
+    expect(days(merge(saved, covered, { booked: [p("2026-12-01"), p("2026-12-20")], from: "2026-09-25", today, complete: true }).payments)).toEqual(["10-01", "11-01", "12-01", "12-20"]);
+  });
+
+  test("a part of an answer only adds, and says nothing about which days are complete", () => {
+    expect(merge([p("2026-12-18", -5)], [], { booked: [p("2026-12-20"), p("2026-12-18", -5)], from: undefined, today, complete: false })).toMatchObject({ payments: [p("2026-12-18", -5), p("2026-12-20")], covered: [], fine: true });
+  });
+
+  test("history begins where the bank's does", () => {
+    expect(merge([], [], { booked: [p("2025-02-03"), p("2026-12-20")], from: undefined, today, complete: true }).covered).toEqual([{ from: "2025-02-03", to: today }]);
+  });
+});
+
+test("periods join when they touch, and only then", () => {
+  expect(cover([{ from: "2026-01-01", to: "2026-03-01" }], { from: "2026-03-02", to: "2026-04-01" })).toEqual([{ from: "2026-01-01", to: "2026-04-01" }]);
+  expect(cover([{ from: "2026-06-01", to: "2026-07-01" }], { from: "2026-01-01", to: "2026-03-01" })).toHaveLength(2);
+  expect(cover([{ from: "2026-01-01", to: "2026-07-01" }], { from: "2026-02-01", to: "2026-03-01" })).toEqual([{ from: "2026-01-01", to: "2026-07-01" }]);
+});

@@ -1,0 +1,61 @@
+import { describe, expect, test } from "vitest";
+import type { Payment } from "../src/bank/read.js";
+import { recurring } from "../src/recurring.js";
+import { recurringList } from "../src/reports.js";
+import { addDays, addMonths } from "../src/units.js";
+
+const p = (day: string, amount: number, who = "PALVELU OY", more: Partial<Payment> = {}): Payment => ({ day, amount: -amount * 1000, currency: "EUR", who, ...more });
+/** Every month up to December, the last one the newest */
+const months = (n: number, amount: (i: number) => number, who?: string, more?: Partial<Payment>) => Array.from({ length: n }, (_, i) => p(addMonths("2026-12-10", i + 1 - n), amount(i), who, more));
+const sorted = (...lists: Payment[][]) => lists.flat().toSorted((a, b) => (a.day < b.day ? -1 : 1));
+const today = "2026-12-23";
+const find = (...lists: Payment[][]) => recurring(sorted(...lists), today).map((r) => ({ who: r.who, every: r.every, prices: r.prices?.map((x) => x.amount / -1000), ended: r.ended, next: r.next }));
+
+describe("payments that come again", () => {
+  test("a subscription whose price rose", () => {
+    expect(find(months(12, (i) => (i < 7 ? 9.99 : 11.99)))).toEqual([{ who: "PALVELU OY", every: "every month", prices: [9.99, 11.99], ended: false, next: "2027-01-10" }]);
+  });
+  test("a bill that differs each time", () => {
+    const [found] = recurring(months(8, (i) => 40 + ((i * 37) % 50)), today);
+    expect(found).toMatchObject({ every: "every month", prices: undefined });
+    expect(found!.monthly).toBe(-Math.round(found!.payments.reduce((sum, x) => sum - x.amount, 0) / 8 / 10) * 10);
+  });
+  test("a yearly premium is known from two payments, and its rise too", () => {
+    expect(find([p("2025-03-01", 312.4), p("2026-02-27", 341.2)])).toEqual([{ who: "PALVELU OY", every: "every year", prices: [312.4, 341.2], ended: false, next: "2027-02-27" }]);
+  });
+  test("two contracts at one company, by their references", () => {
+    const found = find(months(12, () => 31.2, "PILVI", { reference: "1" }), months(12, () => 15.3, "PILVI", { reference: "2" }));
+    expect(found.map((f) => f.prices)).toEqual([[31.2], [15.3]]);
+  });
+  test("and by their prices when there's no reference", () => {
+    const other = months(12, () => 15.3, "PILVI").map((x) => ({ ...x, day: addDays(x.day, 5) }));
+    expect(find(months(12, (i) => (i < 6 ? 31.2 : 34.1), "PILVI"), other).map((f) => f.prices)).toEqual([[31.2, 34.1], [15.3]]);
+  });
+  test("one that stopped has ended", () => {
+    expect(find(months(12, () => 30).slice(0, 8))).toMatchObject([{ ended: true }]);
+    // Ten days late isn't an end
+    expect(find([p("2026-09-13", 5), p("2026-10-13", 5), p("2026-11-13", 5)])).toMatchObject([{ ended: false }]);
+  });
+  test("shopping isn't a contract, nor are two payments of the same kind", () => {
+    const shopping = Array.from({ length: 60 }, (_, i) => p(addDays("2026-06-01", i * 3 + (i % 2)), 5 + ((i * 7919) % 60), "KAUPPA"));
+    expect(find(shopping)).toEqual([]);
+    const weekly = Array.from({ length: 20 }, (_, i) => p(addDays("2026-08-01", i * 7), 20 + ((i * 7919) % 90), "TORI"));
+    expect(find(weekly)).toEqual([]);
+    expect(find([p("2026-11-10", 5), p("2026-12-10", 5)])).toEqual([]);
+  });
+  test("a name written in different ways is one payee, and currencies aren't mixed", () => {
+    const names = ["Näyttö TV 123", "NÄYTTÖ TV", "NÄYTTÖ-TV 9"];
+    expect(find(months(6, () => 9.99).map((x, i) => ({ ...x, who: names[i % 3]! })))).toHaveLength(1);
+    expect(find(months(6, () => 9.99).map((x, i) => ({ ...x, currency: i % 2 ? "EUR" : "SEK" })))).not.toMatchObject([{ every: "every month" }]);
+  });
+});
+
+test("the sums are the program's own, to the cent", () => {
+  const list = recurring(sorted(months(12, (i) => (i < 7 ? 9.99 : 11.99), "TV"), [p("2025-03-01", 312.4, "KOTI"), p("2026-02-27", 341.2, "KOTI")], months(12, () => 5, "VANHA").slice(0, 6)), today);
+  expect(recurringList(list, { limit: 10, dearer: false })).toBe(`2 recurring payments, judged by their rhythm: about 40.42 € a month, 485.04 € a year.
+- “KOTI” 341.20 € every year since 2026-02-27, 312.40 € before (+9.2 %). Last 2026-02-27, next about 2027-02-27.
+- “TV” 11.99 € every month since 2026-08-10, 9.99 € before (+20.0 %). Last 2026-12-10, next about 2027-01-10.
+Didn't come when they were due, so they may have ended:
+- “VANHA” 5.00 € every month. Last 2026-06-10.`);
+  expect(recurringList(list, { limit: 1, dearer: true })).toMatch(/^2 recurring payments that became dearer.*\n- “KOTI”.*\n… 1 smaller ones\.$/);
+});

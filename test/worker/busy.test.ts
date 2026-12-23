@@ -41,8 +41,8 @@ afterAll(async () => {
   server.close();
 });
 
-/** Tells the page that a form was sent, without sending it: a browser asks nothing of a page whose answer is on its way. */
-const sent = (page: Page, button: string) =>
+/** Tells the page that a form was sent, without sending it: a browser asks nothing of a page whose answer is on its way. False when the page holds it back. */
+const sent = (page: Page, button: string): Promise<boolean> =>
   page.evaluate(`{ const submitter = document.querySelector("${button}"); submitter.focus(); submitter.form.dispatchEvent(new SubmitEvent("submit", { submitter, bubbles: true, cancelable: true })); }`);
 
 /** What a screen reader finds: each thing's role and name. */
@@ -157,6 +157,19 @@ describe("a button like any other", () => {
     expect(await page.locator("button.go").innerHTML()).toBe(w.addressSaved);
     expect(await page.getByRole("status").allTextContents()).toEqual(["", ""]);
   };
+
+  test("sends nothing more while an answer is on its way, by no button of the page, and does again once it's back", async () => {
+    const page = await browser.newPage();
+    await page.goto(`${origin}/en`);
+    expect(await sent(page, "button.go")).toBe(true);
+    expect([await sent(page, "button.go"), await sent(page, "button.quiet")]).toEqual([false, false]);
+    // Only the first one says that it's working
+    expect(await page.locator(".busy").allInnerTexts()).toEqual([w.checking]);
+    await page.evaluate(`dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`);
+    await normal(page);
+    expect(await sent(page, "button.quiet")).toBe(true);
+    await page.close();
+  });
 
   test("says nothing later, once it's back", async () => {
     const page = await browser.newPage();

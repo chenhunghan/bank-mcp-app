@@ -7,7 +7,7 @@ import { Miniflare, type MiniflareOptions } from "miniflare";
 import { unstable_readConfig } from "wrangler";
 import { FakeBank } from "../emulator/bank.js";
 import { WORKER } from "./build.js";
-import { later, temporaryFolder } from "./setup.js";
+import { fileForm, later, temporaryFolder } from "./setup.js";
 
 export const PIN = "246813";
 export const CLAUDE = "https://claude.ai/api/mcp/auth_callback";
@@ -59,7 +59,7 @@ export async function server({ bindings = {}, folder = temporaryFolder() }: { bi
     }
     return res;
   };
-  const send = (path: string, form: Record<string, string>, headers: Record<string, string> = {}) => get(path, { method: "POST", body: new URLSearchParams(form), headers: { Origin: origin, ...headers } });
+  const send = (path: string, form: Record<string, string> | FormData, headers: Record<string, string> = {}) => get(path, { method: "POST", body: form instanceof FormData ? form : new URLSearchParams(form), headers: { Origin: origin, ...headers } });
 
   const register = async (back = CLAUDE, name = "Test") => {
     const res = await fetch(`${origin}/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_name: name, redirect_uris: [back], token_endpoint_auth_method: "none" }) });
@@ -116,9 +116,7 @@ export async function server({ bindings = {}, folder = temporaryFolder() }: { bi
     /** The person registers an application at Enable Banking and links accounts, with the settings open */
     async registers(): Promise<Response> {
       await send("/settings", { pin: PIN, to: "/bank" });
-      await send("/bank", { action: "prepare" });
-      const key = /-----BEGIN PUBLIC KEY-----[^<]+-----END PUBLIC KEY-----/.exec(await (await get("/bank?show=key")).text())?.[0] ?? "";
-      return send("/bank", { action: "check", id: bank.register(key, `${origin}/bank/back`) });
+      return send("/bank", fileForm(bank.register(`${origin}/bank/back`)));
     },
     /** The bank's page, which the person is sent to */
     async starts(name = "Danske Bank"): Promise<string> {

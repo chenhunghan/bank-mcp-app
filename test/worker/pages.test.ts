@@ -6,7 +6,7 @@ import { WORDS } from "../../src/worker/words.js";
 import { everyBankPage, OTHER, ownWords } from "../support/bank-pages.js";
 import { CLAUDE, field, heading, pathOf, PIN, server } from "../support/server.js";
 import { seePage } from "../support/pages.js";
-import { call, until } from "../support/setup.js";
+import { call, fileForm, until } from "../support/setup.js";
 
 type Server = Awaited<ReturnType<typeof server>>;
 
@@ -121,10 +121,12 @@ describe("a bank is connected only by the owner", () => {
     const heard = at.bank.heard.length;
     const cookies = new Map(at.cookies);
     at.cookies.clear();
-    for (const res of [at.get("/bank"), at.get("/bank?show=key"), at.get("/bank/go"), at.get(`${back}&again=1`), ...["prepare", "restart", "delete", "disconnect", "fetch"].map((action) => at.send("/bank", { action, n: "1" })), at.send("/bank", { action: "start", bank: "Danske Bank" })]) expect(await title(res)).toBe("Enter your PIN");
+    for (const res of [at.get("/bank"), at.get("/bank?show=file"), at.get("/bank/go"), at.get(`${back}&again=1`), ...["look", "restart", "delete", "disconnect", "fetch"].map((action) => at.send("/bank", { action, n: "1" })), at.send("/bank", { action: "start", bank: "Danske Bank" }), at.send("/bank", fileForm(at.bank.register(`${at.origin}/bank/back`)))]) expect(await title(res)).toBe("Enter your PIN");
     // Neither does what the bank's page sent, before the PIN
     expect(await title(at.get(back))).toBe("One moment…");
     expect(at.bank.heard).toHaveLength(heard);
+    // A file that came too late isn't kept, and after the PIN the person is where they choose it
+    expect(field(await (await at.send("/bank?show=file", fileForm(at.bank.register(`${at.origin}/bank/back`)))).text(), "to")).toBe("/bank?show=file");
     // The owner's own browser, whose settings have closed: the PIN, and it goes on where it was
     const html = await (await at.get(`${back}&again=1`)).text();
     const res = await at.send("/settings", { pin: PIN, to: field(html, "to").replaceAll("&#38;", "&") });

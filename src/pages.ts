@@ -4,12 +4,13 @@
  * differs (local/, worker/settings.ts), and how the bank's page gets back here.
  */
 import packageJson from "../package.json" with { type: "json" };
+import type { NotAKey } from "./bank/app.js";
 import { Refused } from "./bank/client.js";
 import type { Visitor } from "./bank/presence.js";
-import { ask as detail, choices, copyButton, copyRows, escapeHtml, field, type Language, page, type PageOptions, pick, TICK } from "./html.js";
+import { ask as detail, choices, copyRows, escapeHtml, field, fileField, goOut, type Language, page, type PageOptions, pick, TICK } from "./html.js";
 import type { Checked, Ended, Setup } from "./setup.js";
 import type { Bank, Store } from "./store.js";
-import { BANK_WORDS, link } from "./words.js";
+import { BANK_WORDS, PANEL } from "./words.js";
 
 export interface Ask {
   /** Below these pages' own address: "", "go" or "back" */
@@ -30,12 +31,10 @@ export interface Ask {
 }
 
 const SITE = packageJson.homepage.replace(/#.*$/, "");
-const SIGN_IN = "https://enablebanking.com/sign-in/";
-const STEPS = 6;
+const STEPS = 4;
 
 const list = (items: readonly string[]): string => `<ol>${items.map((i) => `<li>${i}</li>`).join("")}</ol>`;
 const go = (href: string, text: string): string => `<a class="go" href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
-const goOut = (href: string, text: string): string => `<a class="go" href="${href}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
 const quiet = (href: string, text: string): string => `<a class="quiet" href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
 const end = (...parts: string[]): string => `<div class="end">${parts.join("")}</div>`;
 const fields = (...parts: string[]): string => `<div class="fields">${parts.join("")}</div>`;
@@ -55,64 +54,94 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
   const intro = () =>
     show({
       title: w.mayThey,
-      body: `<p>${w.what}</p>${end(press("prepare", w.goOn, "go"), press("stop", w.dont, "quiet"), detail(w.nextQuestion, w.nextAnswer), detail(w.whoQuestion, w.whoAnswer))}`,
+      body: `<p>${w.what}</p>${end(go(at("sign-in"), w.goOn), press("stop", w.dont, "quiet"), detail(w.nextQuestion, w.nextAnswer), detail(w.whoQuestion, w.whoAnswer))}`,
     });
-  const signUp = () => show({ ...step(1), title: w.signUp, body: `${list(w.signUpSteps)}${end(goOut(SIGN_IN, w.openThem), quiet(at("new"), w.signedIn))}` });
-  const startNew = () => show({ ...step(2), title: w.startNew, body: `${list(w.startNewSteps)}${end(go(at("fill"), w.next), quiet(at("sign-up"), w.back))}` });
 
-  const form = setup.form();
-  const fill = (shown: NonNullable<typeof form>) =>
+  // Registering, in the order of Enable Banking's own pages. Their address for applications asks people to sign in first, and then goes on to the form
+  const signIn = () => show({ ...step(1), title: w.signIn, script: true, body: `${list(w.signInSteps)}${end(goOut(PANEL, w.openThem, at("form")), quiet(at("form"), w.next), quiet(at("file"), w.before))}` });
+  const form = () =>
+    show({
+      ...step(2),
+      title: w.form,
+      script: true,
+      body: `${list(w.formSteps)}${copyRows(w, [
+        ["Application name", packageJson.name],
+        ["Allowed redirect URLs", ask.back],
+        ["Application description", w.description],
+        ["Email for data protection matters", w.formEmail, "typed"],
+        ["Privacy URL of the application", `${SITE}/blob/main/SECURITY.md`],
+        ["Terms URL of the application", `${SITE}/blob/main/LICENSE`],
+      ])}<p>${w.formThen}</p>${end(go(at("file"), w.registered), quiet(at("sign-in"), w.back))}`,
+    });
+  const file = (error?: string) =>
     show({
       ...step(3),
-      title: w.fill,
-      copies: true,
-      body: `${copyRows(w, [
-        ["Application name", packageJson.name],
-        ["Allowed redirect URLs", shown.back],
-        ["Application description", w.description],
-        ["Privacy URL", `${SITE}/blob/main/SECURITY.md`],
-        ["Terms URL", `${SITE}/blob/main/LICENSE`],
-      ])}<p><b>Email for data protection matters</b>: ${w.fillEmail}</p>${end(go(at("key"), w.next), quiet(at("new"), w.back))}`,
-    });
-  const key = (shown: NonNullable<typeof form>) =>
-    show({ ...step(4), title: w.keyTitle, copies: true, body: `<p>${w.keyDo}</p><p class="say key">${shown.shown}</p>${end(copyButton(w, shown.shown, at("id")), detail(w.keyQuestion, w.keyAnswer), quiet(at("fill"), w.back))}` });
-  const id = (error?: string) =>
-    show({
-      ...step(5),
-      title: w.idTitle,
+      title: w.fileTitle,
       ...(error && { error, status: 400 }),
-      body: `<p>${w.idDo}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="check">${field("id", w.id, error !== undefined)}${end(`<button class="go">${w.check}</button>`, quiet(at("new"), w.fromForm))}</form>`,
+      body: `<p>${w.fileDo}</p><form method="post" enctype="multipart/form-data" action="${escapeHtml(at("file"))}"><input type="hidden" name="action" value="file">${fileField("file", w.file, error !== undefined)}${end(`<button class="go">${w.next}</button>`, detail(w.fileLost, w.fileLostMore.replace("LINK", `<a href="${escapeHtml(at("form"))}">${w.fileAgain}</a>`)), detail(w.fileSafe, w.fileSafeMore(ask.home !== undefined)))}</form>`,
+    });
+  const which = (error?: string) =>
+    show({
+      title: w.whichTitle,
+      ...(error && { error, status: 400 }),
+      body: `<p>${w.whichDo}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="id">${field("id", w.id, error !== undefined)}${end(`<button class="go">${w.next}</button>`, quiet(at("file"), w.otherFile))}</form>`,
+    });
+  /** Right after the file was taken. Not before: it may still be needed */
+  const taken = ask.query.has("taken") ? `<p class="warn">${w.deleteFile}</p>` : "";
+  const address = (error?: string) =>
+    show({
+      title: w.addressTitle,
+      script: true,
+      ...(error && { error, status: 400 }),
+      body: `${taken}${copyRows(w, [["Allowed redirect URLs", ask.back]])}${list(w.addressSteps)}${end(press("look", w.addressSaved, "go", { from: "address" }), detail(w.addressWhy, w.addressWhyMore), quiet(at("file"), w.otherFile))}`,
     });
   const linking = (error?: string) =>
-    show({ ...step(6), title: w.linkTitle, ...(error && { error, status: 400 }), body: `${list(w.linkSteps)}${end(press("linked", w.linked, "go"), detail(w.linkSame, w.linkSameMore), settings)}` });
-  const checked = (is: Checked, typed: boolean): Response => {
-    const problem = { unknown: w.unknownId, sandbox: w.sandboxId, address: w.addressId, silent: w.silentId, "not-an-id": w.notAnId };
-    if (is === "active") return to(at("banks"));
-    if (is === "inactive") return typed ? to(at("link")) : linking(w.notActive);
-    if (typed) return id(problem[is]);
-    return is === "silent" ? linking(w.silentId) : is === "unknown" ? refused() : id(problem[is]);
+    show({ ...step(4), title: w.linkTitle, ...(error && { error, status: 400 }), body: `${taken}${list(w.linkSteps)}${end(press("look", w.linked, "go"), detail(w.linkSame, w.linkSameMore), settings)}` });
+
+  /** `from`: the page that asks for it, to say there what's wrong */
+  const checked = (is: Checked | NotAKey | "which", from: (error: string) => Response): Response => {
+    const before = from === linking || from === address;
+    const more: Record<string, string> = before ? {} : { taken: "yes" };
+    switch (is) {
+      case "active":
+        return to(at("banks", more));
+      case "inactive":
+        return from === linking ? linking(w.notActive) : to(at("link", more));
+      case "address":
+        return from === address ? address(w.addressNotYet) : to(at("address", more));
+      case "which":
+        return to(at("which"));
+      case "unknown":
+        return before ? refused() : from(from === which ? w.unknownId : w.unknown);
+      default:
+        return from({ sandbox: w.sandbox, silent: w.silent, "not-an-id": w.notAnId, certificate: w.isCertificate, public: w.isPublic, locked: w.isLocked, other: w.notTheKey }[is]);
+    }
   };
-  const refused = () => show({ title: w.refusedTitle, status: 409, body: `<p>${w.refusedMore}</p>${end(press("restart", w.newKey, "go"), quiet(at("delete"), w.deleteAll), settings)}` });
+  const refused = () => show({ title: w.refusedTitle, status: 409, body: `<p>${w.refusedMore}</p>${end(press("restart", w.registerAgain, "go"), quiet(at("delete"), w.deleteAll), settings)}` });
 
   const banks = async () => {
     const names = (await setup.banks()).map((b) => b.name);
     if (!names.length) return show({ title: w.noBanks, status: 503, body: `<p>${w.trouble}</p>${end(go(at("banks"), w.tryAgain))}` });
     return show({
       title: w.whichBank,
-      body: `<p>${w.whichMore}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="start">${fields(choices("bank", names))}</form>${end(quiet(at("link"), w.notLinkedYet))}`,
+      body: `${taken}<p>${w.whichMore}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="start">${fields(choices("bank", names))}</form>${end(quiet(at("link"), w.notLinkedYet))}`,
     });
   };
-  const allow = (error?: string) => {
+  const allow = () => {
     const open = setup.waiting();
     if (!open) return ended("nothing");
-    if (ask.returns) return show({ title: w.allowAt(open.bank), body: `<p>${w.allowSame}</p>${end(go(ask.to("go"), w.goToBank(open.bank)), quiet(at("banks"), w.back))}` });
-    const steps = w.handSteps.map((s) => s.replace("LINK", link(escapeHtml(ask.to("go")), w.handLink)));
-    return show({
-      title: w.allowAt(open.bank),
-      ...(error && { error, status: 400 }),
-      body: `${list(steps)}<form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="finish">${field("address", w.handAddress, error !== undefined)}${end(`<button class="go">${w.finish}</button>`, detail(w.handWhy, w.handWhyMore))}</form>`,
-    });
+    const title = w.allowAt(open.bank);
+    if (ask.returns) return show({ title, body: `<p>${w.allowSame}</p>${end(go(ask.to("go"), w.goToBank(open.bank)), quiet(at("banks"), w.back))}` });
+    return show({ title, script: true, body: `${list(w.handSteps)}${end(goOut(ask.to("go"), w.goToBank(open.bank), at("paste")), quiet(at("paste"), w.next), detail(w.handWhy, w.handWhyMore))}` });
   };
+  const paste = (error?: string) =>
+    setup.waiting()
+      ? show({
+          title: w.pasteTitle,
+          ...(error && { error, status: 400 }),
+          body: `<p>${w.pasteDo}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="finish">${field("address", w.handAddress, error !== undefined)}${end(`<button class="go">${w.finish}</button>`, quiet(at("allow"), w.openAgain))}</form>`,
+        })
+      : ended("nothing");
   const ended = (how: Ended): Response => {
     const again = end(go(at("banks"), w.startAgain));
     switch (how) {
@@ -157,6 +186,8 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
   };
   const sure = (title: string, why: string, action: string, label: string, back: string, more: Record<string, string> = {}) => show({ title, body: `<p>${why}</p>${end(press(action, label, "go", more), quiet(back, w.keep))}` });
   const gone = (title: string, confirmed: boolean, ...more: string[]) => show({ title, above: TICK, body: `${confirmed ? "" : `<p class="warn">${w.notEnded}</p>`}${end(ask.home || store.banks().length ? go(ask.home?.settings ?? ask.to(""), w.back) : "", ...more)}` });
+  /** A connected bank answers only through the application that it was connected with */
+  const busy = store.banks().some((b) => b.session);
   const bankOf = (n: string | null) => store.banks().find((b) => String(b.n) === n);
 
   try {
@@ -173,20 +204,19 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
         return show({ title: w.stopped, body: `<p>${w.close}</p>` });
       case "restart":
         setup.restart();
-        await setup.prepare(ask.back);
-        return to(at("sign-up"));
-      case "prepare":
-        await setup.prepare(ask.back);
-        return to(at("sign-up"));
-      case "check":
-        return checked(await setup.check(sent.get("id") ?? ""), true);
-      case "linked":
-        return checked(await setup.check(), false);
+        return to(at("sign-in"));
+      case "file":
+        if (busy) return to(ask.to(""));
+        return sent.has("large") ? file(w.tooLarge) : checked(await setup.take(sent.get("file") ?? "", sent.get("file name") ?? "", ask.back), file);
+      case "id":
+        return checked(await setup.check(ask.back, sent.get("id") ?? ""), which);
+      case "look":
+        return checked(await setup.check(ask.back), sent.get("from") === "address" ? address : linking);
       case "start":
         return to((await setup.start(sent.get("bank") ?? "", ask.language, ask.visitor)) ? at("allow") : at("banks"));
       case "finish": {
         const back = new URLSearchParams(/\?([^\s#]*)/.exec(sent.get("address") ?? "")?.[1] ?? "");
-        if (!back.has("state")) return allow(w.notThat);
+        if (!back.has("state")) return paste(w.notThat);
         return ended(await setup.finish(back, ask.visitor));
       }
       case "fetch": {
@@ -203,28 +233,25 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
 
     const wanted = ask.query.get("show");
     if (wanted === "delete" && setup.registered() !== "no-key") return sure(w.deleteTitle, w.deleteWhy, "delete", w.deleteAll, ask.to(""));
-    if (setup.registered() === "no-key" || !form) return intro();
-    switch (wanted) {
-      case "sign-up":
-        return signUp();
-      case "new":
-        return startNew();
-      case "fill":
-        return fill(form);
-      case "key":
-        return key(form);
-      case "id":
-        return id();
+    if (!busy) {
+      if (wanted === "sign-in") return signIn();
+      if (wanted === "form") return form();
+      if (wanted === "file") return file();
     }
-    if (setup.registered() === "not-yet") return intro();
+    if (setup.registered() === "no-key") return intro();
+    if (setup.registered() === "not-yet") return which();
     if (store.note("refused") !== undefined && wanted !== "bank" && wanted !== "disconnect") return refused();
     switch (wanted) {
+      case "address":
+        return address();
       case "link":
         return linking();
       case "banks":
         return await banks();
       case "allow":
         return allow();
+      case "paste":
+        return paste();
     }
     const bank = bankOf(ask.query.get("n"));
     if (bank && wanted === "bank") return one(bank);
@@ -232,6 +259,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
     return all();
   } catch (err) {
     if (err instanceof Refused && err.why === "app") return refused();
+    if (err instanceof Refused && err.why === "address") return address();
     // Its message could hold anything: only our own words are shown
     return show({ title: w.troubleTitle, status: 502, body: `<p>${w.trouble}</p>${end(go(ask.to(""), w.back))}` });
   }

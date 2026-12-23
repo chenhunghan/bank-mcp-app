@@ -8,6 +8,7 @@
 import updateWorkflow from "../../docs/update-bank-mcp-app.yml";
 import { prefilledUrl, TEMPLATE_PATH, WORKFLOW_PATH } from "../../scripts/update-link.mjs";
 import { FROM_BROWSER } from "../bank/presence.js";
+import { MOST_BYTES, readForm, tooLarge } from "../form.js";
 import { ask, escapeHtml, type Language, pick, TICK } from "../html.js";
 import { assistantAt } from "./assistants.js";
 import { forgotPin, pinInput, pinProblem } from "./authorize.js";
@@ -30,7 +31,7 @@ export async function ownPages(request: Request, env: Env): Promise<Response> {
   const v = view(request, env);
   const url = new URL(request.url);
   if (request.method !== "GET" && request.method !== "POST") return new Response(null, { status: 405 });
-  const form = request.method === "POST" ? await request.formData().catch(() => new FormData()) : undefined;
+  const form = request.method !== "POST" ? undefined : Number(request.headers.get("Content-Length")) > MOST_BYTES ? tooLarge() : await readForm(request);
   if (form && !ours(request)) return v.show({ title: v.w.startAgain, status: 403, body: `<p>${v.w.nothingChanged}</p><div class="end">${goLink("/settings", v.w.openSettings)}</div>` });
 
   if (form?.has("pin")) return enter(request, v, form);
@@ -52,13 +53,12 @@ export async function ownPages(request: Request, env: Env): Promise<Response> {
 }
 
 /** The pages about the bank, which the object makes. The person is there, so it gets what a bank may want to know of them. */
-async function bank(request: Request, { env, language }: View, form: FormData | undefined): Promise<Response> {
+async function bank(request: Request, { env, language }: View, form: URLSearchParams | undefined): Promise<Response> {
   const { origin, pathname, search } = new URL(request.url);
-  const sent = form && new URLSearchParams([...form].flatMap(([name, value]) => (typeof value === "string" ? [[name, value]] : [])));
   const headers = Object.fromEntries(FROM_BROWSER.flatMap((name) => (request.headers.has(name) ? [[name, request.headers.get(name) ?? ""]] : [])));
   // Only the page that ends it leads on to an assistant, when there's none
   const assistant = pathname === "/bank/back" && (await env.OAUTH_PROVIDER.listUserGrants("owner", { limit: 1 })).items.length > 0;
-  return mine(env).bankPage({ origin, path: pathname.slice("/bank/".length), query: search, form: sent?.toString(), language, assistant, visitor: { ip: request.headers.get("CF-Connecting-IP") ?? undefined, headers } });
+  return mine(env).bankPage({ origin, path: pathname.slice("/bank/".length), query: search, form: form?.toString(), language, assistant, visitor: { ip: request.headers.get("CF-Connecting-IP") ?? undefined, headers } });
 }
 
 // The PIN
@@ -78,7 +78,7 @@ async function openFor(env: Env, last: number): Promise<string> {
 const OWN = /^\/(?:settings|bank(?:\/back|\/go)?)(?:\?[\w.~%&=+:/!*(),;@$-]*)?$/;
 
 /** After the PIN the browser goes to the page that was asked for: opening that again, or going back to it, then sends no form. */
-async function enter(request: Request, v: View, form: FormData): Promise<Response> {
+async function enter(request: Request, v: View, form: URLSearchParams): Promise<Response> {
   const { env } = v;
   const to = String(form.get("to") ?? "");
   const answer = await mine(env).checkPin(String(form.get("pin") ?? ""), addressOf(request));
@@ -100,7 +100,7 @@ function pinPage(v: View, to: string, refused?: Exclude<PinAnswer, { ok: true }>
 const press = (path: string, action: string, label: string, look: "go" | "quiet", more = ""): string =>
   `<form method="post" action="${path}"><input type="hidden" name="action" value="${action}">${more}<button class="${look}">${escapeHtml(label)}</button></form>`;
 
-async function settings(v: View, query: URLSearchParams, form: FormData | undefined): Promise<Response> {
+async function settings(v: View, query: URLSearchParams, form: URLSearchParams | undefined): Promise<Response> {
   const { env, w } = v;
   switch (form?.get("action")) {
     case "close": {

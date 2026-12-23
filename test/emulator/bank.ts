@@ -6,7 +6,7 @@
  * history only just after a consent, and four answers a day when nobody says
  * that the person is there.
  */
-import { createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { addDays, dayOf } from "../../src/units.js";
@@ -54,6 +54,10 @@ interface Session {
 }
 
 const HOUR = 3_600_000;
+
+/** Making one takes a second, so each is made once */
+const pairs: { publicKey: string; privateKey: string }[] = [];
+export const pair = (n = 0) => (pairs[n] ??= generateKeyPairSync("rsa", { modulusLength: 4096, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } }));
 const json = (body: unknown, status = 200): Reply => ({ status, body: JSON.stringify(body) });
 const refuse = (error: string, status = 400): Reply => json({ code: status, message: "A text that says something about somebody", error, detail: null }, status);
 
@@ -99,10 +103,17 @@ export class FakeBank {
     ];
   }
 
-  /** What the person does in the control panel: pastes the key and the address, and links accounts. */
-  register(key: string, back: string, { active = true, environment = "PRODUCTION" as Application["environment"] } = {}): string {
-    if (!key.startsWith("-----BEGIN PUBLIC KEY-----")) throw new Error("Not a public key");
-    createPublicKey(key);
+  /**
+   * What the person does on Enable Banking's page: fills in the form and presses
+   * Register. Their page makes the key, and saves this file.
+   */
+  register(back: string, { active = true, environment = "PRODUCTION" as Application["environment"], key = 0 } = {}): { id: string; name: string; text: string } {
+    const { publicKey, privateKey } = pair(key);
+    const id = this.registerKey(publicKey, back, { active, environment });
+    return { id, name: `${id}.pem`, text: privateKey.trim() };
+  }
+  /** The other choice on their form: a public key that was made elsewhere */
+  registerKey(key: string, back: string, { active = true, environment = "PRODUCTION" as Application["environment"] } = {}): string {
     const id = randomUUID();
     this.applications.set(id, { key, redirect_urls: [back], environment, active });
     return id;

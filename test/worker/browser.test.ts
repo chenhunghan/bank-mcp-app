@@ -57,35 +57,40 @@ async function person(bank: FakeBank, options: BrowserContextOptions) {
     for (const more of await page.locator("summary").all()) await more.click();
     await on(page, w.mayThey);
     await press(page, w.goOn);
-    await on(page, w.signUp);
+    await on(page, w.signIn);
+    // Enable Banking opens beside it, and this tab is on the next page when the person comes back
     const [panel] = await Promise.all([context.waitForEvent("page"), press(page, w.openThem)]);
     await panel.getByRole("heading", { name: "Enable Banking" }).waitFor();
-    expect(await panel.evaluate("[document.referrer, window.opener]")).toEqual(["", null]);
-    await panel.close();
-    await press(page, w.signedIn);
-    await on(page, w.startNew);
-    await press(page, w.next);
-    await on(page, w.fill);
+    expect(await panel.evaluate("[location.href, document.referrer, window.opener]")).toEqual(["https://enablebanking.com/cp/applications", "", null]);
+    await on(page, w.form);
     const copied: Record<string, string> = {};
-    for (const name of ["Application name", "Allowed redirect URLs", "Application description", "Privacy URL", "Terms URL"]) {
+    for (const name of ["Application name", "Allowed redirect URLs", "Application description", "Privacy URL of the application", "Terms URL of the application"]) {
       await press(page, `${w.copy}: ${name}`);
       await page.getByRole("button", { name: w.copied }).nth(Object.keys(copied).length).waitFor();
       copied[name] = await clipboard(page);
     }
     expect(copied["Application name"]).toBe("bank-mcp-app");
-    await press(page, w.next);
-    await on(page, w.keyTitle);
-    await press(page, w.copy);
-    await on(page, w.idTitle);
-    // The person pastes both into Enable Banking's form, and gets an id there
-    const id = bank.register(await clipboard(page), copied["Allowed redirect URLs"]!);
-    await page.getByLabel(w.id).fill("something else");
-    await page.keyboard.press("Enter");
-    await page.getByText(w.notAnId).waitFor();
-    await on(page, w.idTitle);
-    // The cursor is in the field that was wrong
-    await page.keyboard.type(id);
-    await page.keyboard.press("Enter");
+    // Registering there saves the key's file
+    const { id, name, text } = bank.register(copied["Allowed redirect URLs"]!, { active: false });
+    await panel.close();
+    await press(page, w.registered);
+    await on(page, w.fileTitle);
+    for (const more of await page.locator("summary").all()) await more.click();
+    await on(page, w.fileTitle);
+    const gives = async (name: string, content: string) => {
+      await page.getByLabel(w.file, { exact: true }).setInputFiles({ name, mimeType: "application/x-x509-ca-cert", buffer: Buffer.from(content) });
+      await press(page, w.next);
+    };
+    await gives("holiday.txt", "x".repeat(100_000));
+    await page.getByText(w.tooLarge).waitFor();
+    await on(page, w.fileTitle);
+    await gives("holiday.txt", "Sun and sea");
+    await page.getByText(w.notTheKey).waitFor();
+    await gives(name.replace(".pem", " (1).pem"), text);
+    await on(page, w.linkTitle);
+    await page.getByText(w.deleteFile).waitFor();
+    bank.applications.get(id)!.active = true;
+    await press(page, w.linked);
     await page.getByRole("heading", { name: w.whichBank }).waitFor();
     await on(page, w.whichBank);
     await press(page, "Danske Bank");
@@ -179,7 +184,8 @@ test("on a person's own computer: they carry the bank's address over", async () 
   const page = await context.newPage();
   await page.goto(await connect.start());
   await registers(page, "en");
-  const [bank] = await Promise.all([context.waitForEvent("page"), press(page, b.handLink)]);
+  const [bank] = await Promise.all([context.waitForEvent("page"), press(page, b.goToBank("Danske Bank"))]);
+  await on(page, b.pasteTitle);
   const link = bank.getByRole("link", { name: "Allow" });
   const address = (await link.getAttribute("href"))!;
   // Nothing answers there, and nothing has to
@@ -189,7 +195,8 @@ test("on a person's own computer: they carry the bank's address over", async () 
   await page.getByLabel(b.handAddress).fill("https://enablebanking.com/");
   await page.keyboard.press("Enter");
   await page.getByText(b.notThat).waitFor();
-  await on(page, b.allowAt("Danske Bank"));
+  await on(page, b.pasteTitle);
+  // The cursor is in the field that was wrong
   await page.keyboard.type(address);
   await page.keyboard.press("Enter");
   await on(page, b.done("Danske Bank"));

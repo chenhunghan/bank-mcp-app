@@ -63,7 +63,7 @@ function runServer(folder: string): void {
 async function connectHere(store: Store, folder: string): Promise<boolean> {
   const { wayIn, sync } = partsOf(store, folder);
   const url = await wayIn.start();
-  say(`A page has opened in your browser. If it hasn't, open this address on this computer:\n${url}\n`);
+  say(`A page has opened in your browser. If it hasn't, open this address on this computer:\n${url}\n\nFinish on that page. This waits until you're done there.\n`);
   const done = await wayIn.ended();
   if (done) {
     say("Your bank is connected. Your payments are being fetched. This can take some minutes…");

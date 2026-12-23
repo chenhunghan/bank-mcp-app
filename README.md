@@ -37,7 +37,9 @@ They don't say whether an assistant that looks something up for you is one. That
 
 ## What may not work yet
 
-This is new. **Not tried yet with a real bank**: everything works against our own imitation, built from Enable Banking's public documentation. It should work with any bank in Finland that Enable Banking has: they all answer in the same form.
+This is new. **It has worked once with a real bank**: one bank in Finland, on a person's own computer, in December 2026. It should work with any other that Enable Banking has: they all answer in the same form.
+
+**Not tried yet:** Cloudflare, other banks, whatever that account didn't have, and registering as the pages now guide it, with the file that Enable Banking's page saves. All of that works against our own imitation, built from Enable Banking's public documentation.
 
 **E-invoices that wait for your approval can't be seen**, and neither can the invoices themselves. Banks don't give them to anyone this way. An e-invoice that you've approved becomes a payment on its way, and some banks tell about those. Whether yours does isn't known until you try. When nothing was found, the answers say so instead of saying that nothing is due.
 
@@ -56,7 +58,7 @@ Both do the same, and are free.
 | Fetching more than 4 times a day | with a button on your server's page | isn't possible at most banks |
 | You need | a Cloudflare and a GitHub account | [Node.js](https://nodejs.org) 22.19 or newer |
 
-Each needs a registration of its own at Enable Banking, since each has a key of its own.
+If you use both, register at Enable Banking once for each. Then you can end one without the other.
 
 ## On Cloudflare
 
@@ -69,7 +71,7 @@ You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and a 
 3. Open your server's address: `https://bank-mcp-app.<you>.workers.dev`. Enter your PIN and follow the pages. They take you through registering at Enable Banking, which is the longest part, then your bank, and then your assistant.
 4. Later, the same address shows how to add another assistant. **Settings** has the rest: **Bank**, assistants, and **Updates**. Turn on updates there.
 
-Registering is easiest on a computer: you copy a few things from one page to another.
+Registering is easiest on a computer: you copy a few things from one page to another, and Enable Banking's page saves a file that you give to your server.
 
 Never type your PIN or a code of your bank into a chat.
 
@@ -142,7 +144,7 @@ All of it is encrypted, and it's only in the place in the table above. Nothing i
 - **A payment is missing**: some appear only a day or two later. If it's older, compare with your bank's app, and trust that.
 - **You forgot your PIN**: in Cloudflare, open your Worker, then *Settings* → *Variables and Secrets*, and change `OWNER_PIN`.
 
-Never put a payment, an account number, a key or an address from the bank's page in a public issue. On a computer, `npm run probe` prints how your bank's answers are built, without what they say. That's safe to share, but look at it first.
+Never put a payment, an account number, a key, its file or an address from the bank's page in a public issue. On a computer, `npm run probe` prints how your bank's answers are built, without what they say. That's safe to share, but look at it first.
 
 ## Development
 

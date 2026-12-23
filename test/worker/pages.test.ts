@@ -1,5 +1,6 @@
 /** The pages of someone's own server, as fetched: what they say, and whom they keep out. */
 import { describe, expect, test } from "vitest";
+import { ONE_MOMENT } from "../../src/html.js";
 import { Keys } from "../../src/keys.js";
 import { BANK_WORDS } from "../../src/words.js";
 import { WORDS } from "../../src/worker/words.js";
@@ -88,7 +89,7 @@ describe.each(["en", "fi"] as const)("every page, in %s", (language) => {
     });
     // From the bank's page a browser brings no cookie: this page sends it on, with it
     at.cookies.clear();
-    const moment = await see(at.get("/bank/back?code=1&state=2", { headers }), w.oneMoment);
+    const moment = await see(at.get("/bank/back?code=1&state=2", { headers }), ONE_MOMENT[language]);
     expect(moment).toContain(`http-equiv="refresh" content="0;url=/bank/back?code=1&#38;state=2&#38;again=1"`);
     await see(at.get("/bank/back?code=1&state=2&again=1", { headers }), w.enterPin);
   });

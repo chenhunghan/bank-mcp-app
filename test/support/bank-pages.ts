@@ -1,5 +1,6 @@
 /** Every page about the bank, in the order a person could meet them. The same ones on a person's own computer and on Cloudflare. */
 import { expect } from "vitest";
+import { escapeHtml, ONE_MOMENT } from "../../src/html.js";
 import { BANK_WORDS } from "../../src/words.js";
 import { type FakeBank, pair } from "../emulator/bank.js";
 import type { seePage } from "./pages.js";
@@ -53,7 +54,9 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   expect(fill).toContain(`data-copy="bank-mcp-app ${returns ? "server" : "computer"}"`);
   // Their email is the one that this program doesn't know
   expect(fill.match(/data-copy=/g)).toHaveLength(5);
-  await see(get("?show=file"), w.fileTitle);
+  /** Its button says that Enable Banking is being asked, in these words */
+  const waits = (html: string, words: string) => expect(html).toContain(`data-busy="${words}" data-still="${escapeHtml(w.still)}"`);
+  waits(await see(get("?show=file"), w.fileTitle), w.checking);
 
   // What isn't the key is said in plain words, and never shown
   const refuses = async (sent: Promise<Response>, title: string, why: string, status = 400) => {
@@ -78,7 +81,7 @@ export async function everyBankPage(walk: Walk): Promise<void> {
 
   // Its name doesn't say which application it's for
   expect(await see(form(fileForm({ ...good, name: "Virtanen.pem" })), w.whichTitle)).toContain(there);
-  await see(get(""), w.whichTitle);
+  waits(await see(get(""), w.whichTitle), w.checking);
   await see(form({ action: "look" }), w.whichTitle);
   await refuses(send({ action: "id", id: "Virtanen" }), w.whichTitle, w.notAnId);
   await refuses(send({ action: "id", id: "11111111-2222-3333-4444-555555555555" }), w.whichTitle, w.unknownId);
@@ -90,6 +93,7 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   const asked = await see(form(fileForm(good)), w.addressTitle, { words: 60 });
   expect(asked).toContain(`data-copy="${back}"`);
   expect(asked).toContain(w.deleteFile);
+  waits(asked, w.checking);
   // Which of the person's applications: it's named, and opened itself
   const which = `<b>${good.id.slice(0, 8)}</b>`;
   expect(asked).toContain(`href="https://enablebanking.com/cp/applications/${good.id}/edit"`);
@@ -102,17 +106,18 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   expect(link).not.toContain(w.deleteFile);
   expect(link).toContain(there);
   expect(link).toContain(which);
+  waits(link, w.checking);
   expect(await see(form(fileForm({ ...good, name: good.name.replace(".", " (1).") })), w.linkTitle, { words: 70 })).toContain(w.deleteFile);
   await refuses(send({ action: "look" }), w.linkTitle, w.notActive(good.id));
   bank.applications.get(good.id)!.active = true;
-  await see(form({ action: "look" }), w.whichBank);
+  waits(await see(form({ action: "look" }), w.whichBank), ONE_MOMENT[language]);
 
   // Allowing it at the bank, and all the ways that can end
   await see(get("go"), w.nothingTitle, {}, 409);
   await see(form({ action: "start", bank: "No such bank" }), w.whichBank);
   await see(form({ action: "start", bank: "Danske Bank" }), w.allowAt("Danske Bank"), { words: returns ? 40 : 55 });
   if (!returns) {
-    await see(get("?show=paste"), w.pasteTitle);
+    waits(await see(get("?show=paste"), w.pasteTitle), w.connecting);
     await refuses(send({ action: "finish", address: "https://www.danskebank.fi/" }), w.pasteTitle, w.notThat);
   }
   await see(comes(bank.allowAt(await toBank(), "no")), w.stopped);
@@ -137,7 +142,7 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   // Connected
   const all = await see(get(""), w.yourBanks);
   expect(all).toContain("Danske Bank");
-  await see(get("?show=bank&n=1"), "Danske Bank", { words: 45 });
+  waits(await see(get("?show=bank&n=1"), "Danske Bank", { words: 45 }), ONE_MOMENT[language]);
   await see(get("?show=bank&n=99"), w.yourBanks);
   // Another key would cut it off, so there's no way to give one
   for (const show of ["sign-in", "form", "file"]) await see(get(`?show=${show}`), w.yourBanks);
@@ -146,7 +151,7 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   go();
   await until("everything to be fetched", async () => heading(await (await send({ action: "fetch", n: "1" })).text()) === w.notNow);
   await see(send({ action: "fetch", n: "1" }), w.notNow);
-  await see(get("?show=disconnect&n=1"), w.disconnectWho("Danske Bank"));
+  waits(await see(get("?show=disconnect&n=1"), w.disconnectWho("Danske Bank")), w.ending);
   // It can't be known that the consent has ended, and the page says so
   bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);
   expect(await see(send({ action: "disconnect", n: "1" }), w.disconnected("Danske Bank"))).toContain("https://enablebanking.com/data-sharing-consents/");
@@ -161,7 +166,7 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   await see(form({ action: "restart" }), w.signIn, { words: 45 });
   await see(form(fileForm(good)), w.whichBank, { words: 60 });
 
-  await see(get("?show=delete"), w.deleteTitle);
+  waits(await see(get("?show=delete"), w.deleteTitle), w.deleting);
   const gone = await see(send({ action: "delete" }), w.deleted);
   expect(gone).toContain(`https://enablebanking.com/cp/applications/${good.id}/remove`);
   expect(gone).toContain(which);

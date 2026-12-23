@@ -55,7 +55,7 @@ On Cloudflare (`src/worker`):
 - Answers are short: sums and top lines, a limit, what was left out, how old it is. `test/tools.test.ts` measures them with two years of payments.
 - Tests stay on this computer (`test/support/offline.mjs` for Node.js, `--host-resolver-rules` for the browser, whose routes don't stop redirects), and wait for a result, not for a time.
 - Each rule has a test that fails without it.
-- Pages: one question, few words, Finnish and English, WCAG 2.2 AA. `test/support/pages.ts` checks each page. Where another site's page is needed, link to it on that page, say what to do there and that they come back to this tab, name its fields and buttons as it does, and go the way that it offers first. When they have to find one of their applications there, say how its id begins: two can have the same name.
+- Pages: one question, few words, Finnish and English, WCAG 2.2 AA. `test/support/pages.ts` checks each page. Where another site's page is needed, link to it on that page, say what to do there and that they come back to this tab, name its fields and buttons as it does, and go the way that it offers first. When they have to find one of their applications there, say how its id begins: two can have the same name. A button that waits for Enable Banking says so in its own words (`takesLong`).
 - A key, a file or an answer that was refused is never shown, kept or told: only which kind of thing it was.
 - Exact versions in package.json, the newest MCP SDK.
 - Comments only for a why that isn't obvious. Conventional commits: release-please makes the releases from them.

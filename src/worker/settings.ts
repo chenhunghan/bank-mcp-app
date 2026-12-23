@@ -9,7 +9,7 @@ import updateWorkflow from "../../docs/update-bank-mcp-app.yml";
 import { prefilledUrl, TEMPLATE_PATH, WORKFLOW_PATH } from "../../scripts/update-link.mjs";
 import { FROM_BROWSER } from "../bank/presence.js";
 import { readForm } from "../form.js";
-import { ask, escapeHtml, type Language, pick, TICK } from "../html.js";
+import { ask, escapeHtml, type Language, ONE_MOMENT, pick, TICK } from "../html.js";
 import { assistantAt } from "./assistants.js";
 import { forgotPin, pinInput, pinProblem } from "./authorize.js";
 import { type Env, keysOf, mine } from "./env.js";
@@ -40,7 +40,7 @@ export async function ownPages(request: Request, env: Env): Promise<Response> {
     // From the bank's page the browser doesn't send the cookie along. It does when this server's own page leads here, so only a browser without one is asked for the PIN again
     if (url.pathname === "/bank/back" && !form && url.search && !url.searchParams.has("again")) {
       const next = `${url.pathname}${url.search}&again=1`;
-      return v.show({ title: v.w.oneMoment, next, body: `<div class="end">${goLink(escapeHtml(next), v.w.next)}</div>` });
+      return v.show({ title: ONE_MOMENT[v.language], next, body: `<div class="end">${goLink(escapeHtml(next), v.w.next)}</div>` });
     }
     return pinPage(v, `${url.pathname}${url.search}`);
   }

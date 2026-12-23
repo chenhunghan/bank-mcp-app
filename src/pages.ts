@@ -7,7 +7,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { idIn, type NotAKey } from "./bank/app.js";
 import { Refused } from "./bank/client.js";
 import type { Visitor } from "./bank/presence.js";
-import { ask as detail, choices, copyRows, escapeHtml, field, fileField, goOut, type Language, page, type PageOptions, pick, TICK } from "./html.js";
+import { ask as detail, choices, copyRows, escapeHtml, field, fileField, goOut, type Language, ONE_MOMENT, page, type PageOptions, pick, takesLong, TICK } from "./html.js";
 import type { Checked, Ended, Setup } from "./setup.js";
 import type { Bank, Store } from "./store.js";
 import { BANK_WORDS, PANEL } from "./words.js";
@@ -46,8 +46,11 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
   const show = (o: Omit<PageOptions, "language">): Response => page({ language: ask.language, ...o });
   const at = (name: string, more: Record<string, string> = {}): string => ask.to("", { show: name, ...more });
   const to = (address: string): Response => new Response(null, { status: 303, headers: { Location: address, "Cache-Control": "no-store" } });
+  /** What a button says while Enable Banking is asked. The others need only a moment */
+  const waits: Record<string, string> = { file: w.checking, id: w.checking, look: w.checking, start: ONE_MOMENT[ask.language], finish: w.connecting, disconnect: w.ending, delete: w.deleting };
+  const working = (action: string): string => (waits[action] ? takesLong(waits[action], w.still) : "");
   const press = (action: string, label: string, look: "go" | "quiet" | "pick", more: Record<string, string> = {}): string =>
-    `<form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="${action}">${Object.entries(more).map(([k, v]) => `<input type="hidden" name="${k}" value="${escapeHtml(v)}">`).join("")}<button class="${look}">${escapeHtml(label)}</button></form>`;
+    `<form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="${action}">${Object.entries(more).map(([k, v]) => `<input type="hidden" name="${k}" value="${escapeHtml(v)}">`).join("")}<button class="${look}"${working(action)}>${escapeHtml(label)}</button></form>`;
   const step = (n: number): { step: [number, number] } => ({ step: [n, STEPS] });
   const settings = ask.home ? quiet(ask.home.settings, w.back) : "";
 
@@ -83,13 +86,13 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       ...step(3),
       title: w.fileTitle,
       ...(error && { error, status: 400 }),
-      body: `<p>${w.fileDo}</p><form method="post" enctype="multipart/form-data" action="${escapeHtml(at("file"))}"><input type="hidden" name="action" value="file">${fileField("file", w.file, error !== undefined)}${end(`<button class="go">${w.next}</button>`, detail(w.fileLost, w.fileLostMore.replace("LINK", `<a href="${escapeHtml(at("form"))}">${w.fileAgain}</a>`)), detail(w.fileSafe, w.fileSafeMore(ask.home !== undefined)))}</form>`,
+      body: `<p>${w.fileDo}</p><form method="post" enctype="multipart/form-data" action="${escapeHtml(at("file"))}"><input type="hidden" name="action" value="file">${fileField("file", w.file, error !== undefined)}${end(`<button class="go"${working("file")}>${w.next}</button>`, detail(w.fileLost, w.fileLostMore.replace("LINK", `<a href="${escapeHtml(at("form"))}">${w.fileAgain}</a>`)), detail(w.fileSafe, w.fileSafeMore(ask.home !== undefined)))}</form>`,
     });
   const which = (error?: string) =>
     show({
       title: w.whichTitle,
       ...(error && { error, status: 400 }),
-      body: `<p>${w.whichDo}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="id">${field("id", w.id, error !== undefined)}${end(`<button class="go">${w.next}</button>`, quiet(at("file"), w.otherFile))}</form>`,
+      body: `<p>${w.whichDo}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="id">${field("id", w.id, error !== undefined)}${end(`<button class="go"${working("id")}>${w.next}</button>`, quiet(at("file"), w.otherFile))}</form>`,
     });
   /** Right after the file was taken. Not before: it may still be needed */
   const taken = ask.query.has("taken") ? `<p class="warn">${w.deleteFile}</p>` : "";
@@ -131,7 +134,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
     if (!names.length) return show({ title: w.noBanks, status: 503, body: `<p>${w.trouble}</p>${end(go(at("banks"), w.tryAgain))}` });
     return show({
       title: w.whichBank,
-      body: `${taken}<p>${w.whichMore}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="start">${fields(choices("bank", names))}</form>${end(quiet(at("link"), w.notLinkedYet))}`,
+      body: `${taken}<p>${w.whichMore}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="start">${fields(choices("bank", names, working("start")))}</form>${end(quiet(at("link"), w.notLinkedYet))}`,
     });
   };
   const allow = () => {
@@ -146,7 +149,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       ? show({
           title: w.pasteTitle,
           ...(error && { error, status: 400 }),
-          body: `<p>${w.pasteDo}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="finish">${field("address", w.handAddress, error !== undefined)}${end(`<button class="go">${w.finish}</button>`, quiet(at("allow"), w.openAgain))}</form>`,
+          body: `<p>${w.pasteDo}</p><form method="post" action="${escapeHtml(ask.to(""))}"><input type="hidden" name="action" value="finish">${field("address", w.handAddress, error !== undefined)}${end(`<button class="go"${working("finish")}>${w.finish}</button>`, quiet(at("allow"), w.openAgain))}</form>`,
         })
       : ended("nothing");
   const ended = (how: Ended): Response => {

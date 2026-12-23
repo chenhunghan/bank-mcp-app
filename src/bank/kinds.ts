@@ -18,8 +18,10 @@ const among = (word: string, ...sets: Set<string>[]): boolean => sets.some((s) =
 export const isKindWord = (word: string): boolean => among(word, WAYS, REASONS);
 /** Those that say nothing about the person, also in a payment's message */
 export const isPlainWord = (word: string): boolean => among(word, WAYS, LABELS);
+/** "A&B" */
+const INITIALS = /(?<!\p{L})\p{L} ?[&+] ?\p{L}(?!\p{L})/u;
 /** A line that only says what kind of payment it is, or when: "KORTTIOSTO 23.12.", but not "KULMAKAUPPA" */
-export const saysNoPayee = (line: string): boolean => (line.match(/[\p{L}\p{M}]+/gu) ?? []).every((word) => word.length < 2 || among(word, WAYS, REASONS, LABELS));
+export const saysNoPayee = (line: string): boolean => !INITIALS.test(line) && (line.match(/[\p{L}\p{M}]+/gu) ?? []).every((word) => word.length < 2 || among(word, WAYS, REASONS, LABELS));
 
 /** ISO 20022's codes for kinds of payments: those that say more than "a payment". A bank can have codes of its own, which mean nothing here. */
 const CODES: Record<string, string> = {

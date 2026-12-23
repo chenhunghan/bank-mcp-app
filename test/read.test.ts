@@ -45,6 +45,7 @@ describe("payments", () => {
     expect(from("TORIKAHVILA", "HELSINKI")).toMatchObject({ who: "TORIKAHVILA", unnamed: true, message: "TORIKAHVILA HELSINKI" });
     expect(from("KORTTIOSTO 23.12.", "00012345", "TORIKAHVILA 12", "HELSINKI").who).toBe("TORIKAHVILA 12");
     expect(from("Osto TORIKAHVILA").who).toBe("Osto TORIKAHVILA");
+    expect([from("KORTTIOSTO 23.12.", "Q&X", "HELSINKI").who, from("Q & X 12").who, from("E 12", "TORI").who]).toEqual(["Q&X", "Q & X 12", "TORI"]);
     // Nothing better: what kind of payment it is, or its number
     expect(from("000123", "TILISIIRTO").who).toBe("TILISIIRTO");
     expect(from("000123").who).toBe("000123");

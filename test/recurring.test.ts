@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Payment } from "../src/bank/read.js";
 import { byPayee, recurring } from "../src/recurring.js";
-import { recurringList } from "../src/reports.js";
+import { recurringList, upcoming } from "../src/reports.js";
 import { addDays, addMonths } from "../src/units.js";
 
 const p = (day: string, amount: number, who = "PALVELU OY", more: Partial<Payment> = {}): Payment => ({ day, amount: -amount * 1000, currency: "EUR", who, ...more });
@@ -52,6 +52,22 @@ describe("payments that come again", () => {
     expect(byPayee(rent).map((g) => [g.who, g.payments.length])).toEqual([["VUOKRA", 9]]);
     // No words in common: the newest one's
     expect(find(unnamed(months(6, () => 30), (i) => ["JOOGA", "TREENI", "KERHO"][i % 3]!, "FI1410093000123458"))).toMatchObject([{ who: "KERHO", every: "every month" }]);
+  });
+  test("two payments a year apart are one payee's when they also have a word in common", () => {
+    const yearly = (...texts: string[]) => unnamed([p("2025-12-01", 45), p("2026-12-02", 48)], (i) => texts[i]!, "FI1410093000123458");
+    expect(find(yearly("JÄSENMAKSU KEVÄT", "JÄSENMAKSU SYKSY"))).toMatchObject([{ who: "JÄSENMAKSU", every: "every year", prices: [45, 48] }]);
+    expect(find(yearly("OSTO KENKÄ", "OSTO KUKKA"))).toEqual([]);
+  });
+  test("one that's on its way isn't also expected, whatever its message says", () => {
+    const other = "FI1410093000123458";
+    const rent = unnamed(months(4, () => 890), (i) => `VUOKRA ${["ELOKUU", "SYYSKUU", "LOKAKUU", "MARRASKUU"][i]}`, other).map((x) => ({ ...x, account: 1 }));
+    const next = { ...rent[0]!, day: "2027-01-08", who: "VUOKRA JOULUKUU", message: "VUOKRA JOULUKUU", status: "SCHD" };
+    const coming = (...waiting: typeof rent) => upcoming(waiting, rent, () => false, today, 30, { several: false, numbers: false });
+    expect(coming()).toContain("- about 2027-01-10: “VUOKRA” 890.00 €");
+    expect(coming(next)).toMatch(/on the way[^]*“VUOKRA JOULUKUU”/);
+    expect(coming(next)).not.toContain("Expected");
+    // Another one's payment doesn't hide it
+    expect(coming({ ...next, other: "FI2112345600000785" })).toContain("Expected");
   });
   test("but an account that's paid at any time collects for many shops, and those stay apart", () => {
     const shops = unnamed(Array.from({ length: 60 }, (_, i) => p(addDays("2026-06-01", i * 3 + (i % 2)), 5 + ((i * 7919) % 60))), (i) => `KAUPPA ${"ABC"[i % 3]}`, "FI1410093000123458");

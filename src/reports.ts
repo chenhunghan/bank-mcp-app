@@ -2,7 +2,7 @@
 import { type Balance, type Payment, short } from "./bank/read.js";
 import { byPayee, payeeOf, type Recurring, recurring } from "./recurring.js";
 import type { Account, Bank } from "./store.js";
-import { addDays, change, dayOf, daysBetween, inFinland, money, share } from "./units.js";
+import { addDays, change, dayOf, daysBetween, groupBy, inFinland, money, share } from "./units.js";
 
 /** A payment, and the account it's from */
 export type Line = Payment & { account: number };
@@ -34,26 +34,32 @@ export const lineOf = (a: Account, { other, ...p }: Payment): Line => ({ ...p, .
 /**
  * Money moved between the person's own accounts is neither spent nor earned. A
  * bank may say on one side only whose the other account is. Then the other side
- * is the same amount on that account, some days apart at most.
+ * is the same amount on that account, some days apart at most. Each has one, so
+ * with equal transfers the sides are matched: first those that name each other,
+ * then the rest, changing pairs where that leaves fewer without one.
  */
 export function between(accounts: Account[], lines: Line[]): (p: Line) => boolean {
   const own = new Map(accounts.flatMap((a) => (a.iban ? [[a.iban, a.n] as const] : [])));
-  const goesTo = (p: Line) => (p.other === undefined ? undefined : own.get(p.other));
-  const said = lines.filter((p) => goesTo(p) !== undefined);
-  const found = new Set(said);
-  const paired = new Set<Line>();
-  // Each has one other side. Those that name each other come first, so that one that names nobody is left for whom it belongs to
-  for (const names of [true, false]) {
-    for (const p of said) {
-      if (paired.has(p)) continue;
-      const side = lines.find(
-        (s) => !paired.has(s) && s.account === goesTo(p) && (names ? goesTo(s) === p.account : s.other === undefined) && s.amount === -p.amount && s.currency === p.currency && Math.abs(daysBetween(p.day, s.day)) <= SIDES_DAYS,
-      );
-      if (!side) continue;
-      paired.add(p).add(side);
-      found.add(side);
-    }
-  }
+  const said = lines.filter((p) => own.has(p.other ?? ""));
+  const names = (p: Line, s: Line) => own.get(p.other ?? "") === s.account;
+  const fits = (p: Line, s: Line, both: boolean) => {
+    const [there, back] = [names(p, s), names(s, p)];
+    return both ? there && back : (there && (back || !s.other)) || (back && !p.other);
+  };
+  const equal = groupBy(lines, (p) => `${p.amount} ${p.currency}`);
+  const sidesOf = (p: Line, both: boolean) => (equal.get(`${-p.amount} ${p.currency}`) ?? []).filter((s) => fits(p, s, both) && Math.abs(daysBetween(p.day, s.day)) <= SIDES_DAYS);
+  const side = new Map<Line, Line>();
+  const match = (p: Line, both: boolean, seen = new Set<Line>()): boolean =>
+    sidesOf(p, both).some((s) => {
+      if (seen.has(s)) return false;
+      seen.add(s);
+      const before = side.get(s);
+      if (before && !match(before, both, seen)) return false;
+      side.set(s, p).set(p, s);
+      return true;
+    });
+  for (const both of [true, false]) for (const p of said) if (!side.has(p)) match(p, both);
+  const found = new Set([...said, ...side.keys()]);
   return (p) => found.has(p);
 }
 
@@ -199,9 +205,8 @@ export function unseen(banks: Bank[]): string {
 export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers">): string {
   const until = addDays(today, days);
   const ahead = [...waiting, ...booked.filter((p) => p.day > today)].filter((p) => !p.day || p.day <= until || p.status === "PDNG").toSorted((a, b) => (a.day < b.day ? -1 : 1));
-  const known = new Set(ahead.map((p) => payeeOf(p.who)));
   const expected = recurring(booked.filter((p) => p.amount < 0 && p.day <= today && !own(p)), today)
-    .filter((r) => !r.ended && r.next <= until && !known.has(payeeOf(r.who)))
+    .filter((r) => !r.ended && r.next <= until && !ahead.some((p) => r.has(p) || payeeOf(p.who) === payeeOf(r.who)))
     .toSorted((a, b) => (a.next < b.next ? -1 : 1));
   const out = ahead.filter((p) => p.amount < 0 && !own(p));
   return [

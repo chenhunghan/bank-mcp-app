@@ -108,6 +108,31 @@ describe("the application", () => {
     }
   });
 
+  test("nothing that was on its way is saved after everything was deleted, also by another process", async () => {
+    const { bank, setup, store, folder } = await parts();
+    const good = bank.register(BACK);
+    const deletedDuring = async (path: RegExp, action: () => Promise<unknown>) => {
+      bank.heard.length = 0;
+      const go = bank.hold(path);
+      const going = action();
+      await until("it to ask", () => bank.heard.some((h) => path.test(h.path)));
+      await (await parts({ folder, bank })).setup.deleteAll();
+      go();
+      return going;
+    };
+    await deletedDuring(/^\/application$/, () => setup.take(good.text, good.name, BACK));
+    expect(store.note("app")).toBeUndefined();
+    // Before it's even its turn
+    const taken = setup.take(good.text, "no-id.pem", BACK);
+    await setup.deleteAll();
+    await taken;
+    expect(store.note("app")).toBeUndefined();
+    expect(await setup.take(good.text, good.name, BACK)).toBe("active");
+    expect(await deletedDuring(/^\/auth$/, () => setup.start("Danske Bank", "en", UNKNOWN))).toBe(false);
+    expect(store.note("open")).toBeUndefined();
+    expect(setup.registered()).toBe("no-key");
+  });
+
   test("a file that isn't the key: said in one word, without what's in it", async () => {
     const rsa = (bits: number) => generateKeyPairSync("rsa", { modulusLength: bits }).privateKey;
     const { privateKey: ec } = generateKeyPairSync("ec", { namedCurve: "P-256" });

@@ -64,13 +64,14 @@ export class Setup {
    * has to. `back`: where the bank's page can send people back to.
    */
   async take(text: string, name: string, back: string): Promise<Checked | NotAKey | "which"> {
+    const still = this.round();
     const found = await readKey(text);
     if (typeof found === "string") return found;
     const id = idIn(name);
     return this.place.alone(async () => {
-      if (id) return this.look({ ...found, back, id }, back);
+      if (id) return this.look({ ...found, back, id }, back, still);
       if (this.busy()) return "busy";
-      this.store.setNote("app", { ...found, back });
+      if (still()) this.store.setNote("app", { ...found, back });
       return "which";
     });
   }
@@ -80,28 +81,33 @@ export class Setup {
       for (const b of this.store.banks()) this.store.changeBank(b.n, (bank) => void delete bank.session);
       this.store.setNote("app", undefined);
       this.store.setNote("refused", undefined);
+      this.store.setNote("round", undefined);
     });
+  }
+  /** Begins something that ends with saving. Says then whether everything was deleted meanwhile, maybe by another process. */
+  private round(): () => boolean {
+    const now = this.store.note("round") ?? randomId();
+    if (!this.store.note("round")) this.store.setNote("round", now);
+    return () => this.store.note("round") === now;
   }
   /** Looks again at the application that we have; `typed`: the person says which one the key is for. */
   check(back: string, typed?: string): Promise<Checked> {
     return this.place.alone(async () => {
       const app = this.store.note("app");
       const id = typed === undefined ? app?.id : idIn(typed);
-      return app && id ? this.look({ ...app, id }, back) : "not-an-id";
+      return app && id ? this.look({ ...app, id }, back, this.round()) : "not-an-id";
     });
   }
   /** Asks Enable Banking about an application, and keeps it once they know it together with its key. */
-  private async look(app: Known, back: string): Promise<Checked> {
-    const had = this.store.note("app");
+  private async look(app: Known, back: string, still: () => boolean): Promise<Checked> {
     try {
       const said = await this.bank.application(app);
       const { active, environment, redirect_urls: listed } = said;
       if (typeof active !== "boolean" || typeof environment !== "string") throw new Unexpected("an application without its state");
       if (environment !== "PRODUCTION") return "sandbox";
       const fits = [back, app.back].find((url) => Array.isArray(listed) && listed.includes(url));
-      if (this.busy() && !sameApp(had, app)) return "busy";
-      // Everything may have been deleted meanwhile
-      if (this.store.note("app")?.key === had?.key) {
+      if (this.busy() && !sameApp(this.store.note("app"), app)) return "busy";
+      if (still()) {
         this.store.setNote("app", { ...app, back: fits ?? back });
         this.store.setNote("refused", undefined);
       }
@@ -121,6 +127,7 @@ export class Setup {
 
   /** Asks for the bank's page. False when there's no such bank. */
   async start(name: string, language: string, visitor: Visitor): Promise<boolean> {
+    const still = this.round();
     const choice = (await this.banks()).find((b) => b.name === name);
     if (!choice) return false;
     const state = randomId();
@@ -132,6 +139,7 @@ export class Setup {
     const url = URL.parse(String(answer["url"]));
     // The person's browser is sent there, so it must be a real address
     if (url?.protocol !== "https:") throw new Unexpected("no address of the bank's page");
+    if (!still()) return false;
     this.store.setNote("open", { bank: name, needs: choice.needs, state, url: url.href, ends, until: this.now() + OPEN_MS });
     return true;
   }

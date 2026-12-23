@@ -173,7 +173,7 @@ export function readPayments(answer: Json): PageOfPayments {
 
 /** The first line of a message that could be a name: not a number or a day, nor "KORTTIOSTO", if another one says more */
 function payeeIn(lines: string[]): string | undefined {
-  const texts = lines.flatMap((l) => clean(l, 60) ?? []).filter((l) => /\p{L}{2}/u.test(l));
+  const texts = lines.flatMap((l) => clean(l, 60) ?? []).filter((l) => /\p{L}{2}/u.test(l) || !saysNoPayee(l));
   return texts.find((l) => !saysNoPayee(l)) ?? texts[0];
 }
 

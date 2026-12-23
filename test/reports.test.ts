@@ -3,13 +3,14 @@ import type { Payment } from "../src/bank/read.js";
 import { between, type Line, line } from "../src/reports.js";
 import type { Account } from "../src/store.js";
 
-const [MINE, SAVINGS] = ["FI2112345600000785", "FI1410093000123458"];
+const [MINE, SAVINGS, THIRD] = ["FI2112345600000785", "FI1410093000123458", "FI7944052020036082"];
 const p = (more: Partial<Line>): Line => ({ account: 1, day: "2026-12-10", amount: -100_000, currency: "EUR", who: "SIIRTO", ...more });
 
 describe("money between the person's own accounts", () => {
   const accounts = [
     { n: 1, iban: MINE },
     { n: 2, iban: SAVINGS },
+    { n: 3, iban: THIRD },
   ] as Account[];
   /** Which of these are taken for one */
   const found = (...lines: Line[]) => lines.map(between(accounts, lines));
@@ -26,6 +27,12 @@ describe("money between the person's own accounts", () => {
     expect(found(out("2026-12-10"), came("2026-12-10"), came("2026-12-11"))).toEqual([true, true, false]);
     expect(found(out("2026-12-10"), came("2026-12-10", MINE), came("2026-12-10"))).toEqual([true, true, false]);
     expect(found(out("2026-12-10"), came("2026-12-10", "FI9999999999999999"), came("2026-12-14"), { ...came("2026-12-10"), amount: 99_999 })).toEqual([true, false, false, false]);
+  });
+  test("equal transfers from two accounts: the order in which they're read makes no difference", () => {
+    const lines = [p({ account: 1, day: "2026-12-13", other: THIRD }), p({ account: 2, day: "2026-12-10", other: THIRD }), p({ account: 3, day: "2026-12-11", amount: 100_000 }), p({ account: 3, day: "2026-12-16", amount: 100_000 })];
+    // Here the side that names the first is needed by the second
+    const crossed = [p({ account: 1, day: "2026-12-10", other: SAVINGS }), p({ account: 1, day: "2026-12-13", other: SAVINGS }), came("2026-12-12", MINE), came("2026-12-08")];
+    for (const four of [lines, crossed]) for (const [a, b, c, d] of [[0, 1, 2, 3], [1, 0, 2, 3], [3, 2, 1, 0], [2, 1, 3, 0]]) expect(found(four[a!]!, four[b!]!, four[c!]!, four[d!]!)).toEqual([true, true, true, true]);
   });
 });
 

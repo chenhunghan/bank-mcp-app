@@ -210,14 +210,14 @@ describe("a bank is connected only by the owner", () => {
     at.bank.instead = () => undefined;
     expect(await title(at.get(await allowed(at)))).toBe(w.done("Danske Bank"));
     expect([...at.bank.sessions.values()].map((s) => s.ended)).toEqual(["CLOSED_SESSION", undefined]);
-    expect(await call(await at.assistant(), "bank_payments")).toMatch(/^936 payments/);
+    expect(await call(await at.assistant(), "bank_payments")).toContain(at.bank.all);
   });
 
   test("disconnecting ends the consent and deletes the payments; deleting everything takes the key too", async () => {
     const at = await server();
     await at.connectBank();
     const client = await at.assistant();
-    await until("everything to be fetched", async () => (await call(client, "bank_payments")).startsWith("936 payments"));
+    await until("everything to be fetched", async () => (await call(client, "bank_payments")).startsWith(at.bank.all));
     await at.send("/bank", { action: "disconnect", n: "1" });
     expect(await call(client, "bank_payments")).toContain("No bank is connected yet");
     expect(await title(at.get("/bank"))).toBe(w.yourBanksNone);

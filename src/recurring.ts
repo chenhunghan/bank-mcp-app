@@ -54,6 +54,36 @@ function rhythmOf(payments: Payment[]): Rhythm | undefined {
   return regular >= gaps.length * 0.75 ? found : undefined;
 }
 
+/** Whether `who` was taken from the message, since the bank gave no name */
+const unnamed = (p: Payment): boolean => p.message?.includes(p.who.replace(/…$/, "")) ?? false;
+
+/**
+ * The payments of each payee together, in the order they came. Without a name,
+ * "VUOKRA TAMMIKUU" and "VUOKRA HELMIKUU" are known to be one payee by the
+ * account they went to, but only when it's paid regularly: other accounts
+ * collect the payments of many shops.
+ */
+export function byPayee<T extends Payment>(payments: T[]): { who: string; payments: T[] }[] {
+  const group = (list: T[], keyOf: (p: T) => string | undefined): Map<string, T[]> => {
+    const groups = new Map<string, T[]>();
+    for (const p of list) {
+      const key = keyOf(p);
+      if (key !== undefined) groups.set(key, [...(groups.get(key) ?? []), p]);
+    }
+    return groups;
+  };
+  const accounts = group(payments, (p) => (unnamed(p) ? p.other : undefined));
+  const regular = new Set([...accounts].flatMap(([account, list]) => (list.length > 2 && rhythmOf(list) ? account : [])));
+  return [...group(payments, (p) => `${unnamed(p) && regular.has(p.other ?? "") ? p.other : payeeOf(p.who)} ${p.currency}`).values()].map((list) => ({ who: nameOf(list), payments: list }));
+}
+/** The words that all of them have: "VUOKRA". If none, the newest one's */
+function nameOf(payments: Payment[]): string {
+  const last = payments.at(-1)?.who ?? "";
+  if (payments.every((p) => payeeOf(p.who) === payeeOf(last))) return last;
+  const words = payments.map((p) => new Set(payeeOf(p.who).split(" ")));
+  return last.split(" ").filter((word) => words.every((w) => w.has(payeeOf(word)))).join(" ") || last;
+}
+
 /** One payee can have several contracts: told apart by their reference, or by their price. */
 function contracts(payments: Payment[]): Payment[][] {
   if (rhythmOf(payments)) return [payments];
@@ -76,12 +106,8 @@ function contracts(payments: Payment[]): Payment[][] {
 
 /** `payments`: those that went out, oldest first. `today`: the day that they're known up to. */
 export function recurring(payments: Payment[], today: string): Recurring[] {
-  const payees = new Map<string, Payment[]>();
-  for (const p of payments) {
-    const key = `${payeeOf(p.who)} ${p.currency}`;
-    payees.set(key, [...(payees.get(key) ?? []), p]);
-  }
-  return [...payees.values()].flatMap(contracts).flatMap((group) => {
+  const all = byPayee(payments).flatMap(({ who, payments }) => contracts(payments).map((group) => ({ who, group })));
+  return all.flatMap(({ who, group }) => {
     const rhythm = rhythmOf(group);
     const last = group.at(-1);
     if (!rhythm || !last) return [];
@@ -95,7 +121,7 @@ export function recurring(payments: Payment[], today: string): Recurring[] {
     const next = rhythm.times > 12 ? addDays(last.day, rhythm.times === 52 ? 7 : 14) : addMonths(last.day, 12 / rhythm.times);
     return [
       {
-        who: last.who,
+        who,
         currency: last.currency,
         every: rhythm.name,
         payments: group,

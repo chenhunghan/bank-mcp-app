@@ -1,8 +1,8 @@
 /** The texts of the answers. Whatever others wrote stands in “ ”, which can't be in it (bank/read.ts). All adding up is done here. */
 import { type Balance, type Payment, short } from "./bank/read.js";
-import { payeeOf, type Recurring, recurring } from "./recurring.js";
+import { byPayee, payeeOf, type Recurring, recurring } from "./recurring.js";
 import type { Account, Bank } from "./store.js";
-import { addDays, change, dayOf, inFinland, money, share } from "./units.js";
+import { addDays, change, dayOf, daysBetween, inFinland, money, share } from "./units.js";
 
 /** A payment, and the account it's from */
 export type Line = Payment & { account: number };
@@ -27,11 +27,26 @@ export function has(p: Payment, search: string | undefined): boolean {
   return plain(search ?? "").split(/\s+/).every((word) => text.includes(word) || (/^[\d.]+$/.test(word) && p.reference?.replace(/^0+/, "") === word.replace(/^0+/, "")));
 }
 
-/** Money moved between the person's own accounts is neither spent nor earned. */
-export const between = (accounts: Account[]) => {
-  const own = new Set(accounts.flatMap((a) => a.iban ?? []));
-  return (p: Payment): boolean => p.other !== undefined && own.has(p.other);
-};
+/** How far apart a bank may book the two sides of one transfer */
+export const SIDES_DAYS = 3;
+/** A payment of this account. When the bank names the account itself as the other side, it says nothing. */
+export const lineOf = (a: Account, { other, ...p }: Payment): Line => ({ ...p, ...(other && other !== a.iban && { other }), account: a.n });
+/**
+ * Money moved between the person's own accounts is neither spent nor earned. A
+ * bank may say on one side only whose the other account is. Then the other side
+ * is the same amount on that account, some days apart at most.
+ */
+export function between(accounts: Account[], lines: Line[]): (p: Line) => boolean {
+  const own = new Map(accounts.flatMap((a) => (a.iban ? [[a.iban, a.n] as const] : [])));
+  const said = new Set(lines.filter((p) => p.other !== undefined && own.has(p.other)));
+  const found = new Set(said);
+  for (const p of said) {
+    const sides = lines.filter((s) => s.account === own.get(p.other ?? "") && s.amount === -p.amount && s.currency === p.currency && Math.abs(daysBetween(p.day, s.day)) <= SIDES_DAYS);
+    const side = sides.some((s) => said.has(s)) ? undefined : sides.find((s) => s.other === undefined && !found.has(s));
+    if (side) found.add(side);
+  }
+  return (p) => found.has(p);
+}
 
 // Accounts
 
@@ -77,7 +92,9 @@ const WAITING: Record<string, string> = { PDNG: "pending", HOLD: "on hold", SCHD
 export const statusOf = (p: Payment): string => (p.status ? (WAITING[p.status] ?? "not booked yet") : "booked");
 
 export function line(p: Line, o: Pick<ListOptions, "details" | "numbers" | "several">): string {
-  const message = p.message && quoted(o.details ? p.message : cut(p.message, 40));
+  // The payee may be from the message: that isn't said twice
+  const rest = p.message?.replace(p.who, "").replace(/\s+/g, " ").trim();
+  const message = rest && quoted(o.details ? rest : cut(rest, 40));
   const more = o.details
     ? [p.type && `kind ${quoted(p.type)}`, p.reference && `reference ${p.reference}`, p.other && `account ${o.numbers ? p.other : short(p.other)}`, p.bought && `bought ${p.bought}`].filter(Boolean).join(", ")
     : "";
@@ -85,7 +102,7 @@ export function line(p: Line, o: Pick<ListOptions, "details" | "numbers" | "seve
 }
 
 /** `payments`: newest first. */
-export function paymentList(payments: Line[], own: (p: Payment) => boolean, period: string, o: ListOptions): string {
+export function paymentList(payments: Line[], own: (p: Line) => boolean, period: string, o: ListOptions): string {
   if (!payments.length) return `No payments were found ${period}.`;
   const shown = payments.slice(o.skip, o.skip + o.limit);
   const mine = payments.filter(own);
@@ -97,7 +114,7 @@ export function paymentList(payments: Line[], own: (p: Payment) => boolean, peri
 
 // Spending
 
-export function spending(payments: Line[], own: (p: Payment) => boolean, from: string, to: string, period: string, limit: number): string {
+export function spending(payments: Line[], own: (p: Line) => boolean, from: string, to: string, period: string, limit: number): string {
   const counted = payments.filter((p) => !own(p));
   const mine = payments.filter((p) => own(p) && p.amount < 0);
   if (!counted.length) return `No payments were found ${period}.`;
@@ -115,17 +132,12 @@ export function spending(payments: Line[], own: (p: Payment) => boolean, from: s
     }
     if (months.length > 24) lines.push(`… ${months.length - 24} earlier months.`);
   }
-  const payees = new Map<string, Line[]>();
-  for (const p of out) {
-    const key = `${payeeOf(p.who)} ${p.currency}`;
-    payees.set(key, [...(payees.get(key) ?? []), p]);
-  }
-  const total = (list: Line[]) => list.reduce((sum, p) => sum - p.amount, 0);
-  const most = [...payees.values()].toSorted((a, b) => total(b) - total(a));
+  const total = ({ payments }: { payments: Line[] }) => payments.reduce((sum, p) => sum - p.amount, 0);
+  const most = byPayee(out).toSorted((a, b) => total(b) - total(a));
   if (most.length > 1) {
     lines.push("Most went to:");
-    for (const list of most.slice(0, limit)) lines.push(`- ${quoted(list.at(-1)?.who ?? "")} ${sums(list)}, ${count(list.length, "time")}`);
-    if (most.length > limit) lines.push(`… ${count(most.length - limit, "other")}, ${sums(most.slice(limit).flat())}.`);
+    for (const { who, payments } of most.slice(0, limit)) lines.push(`- ${quoted(who)} ${sums(payments)}, ${count(payments.length, "time")}`);
+    if (most.length > limit) lines.push(`… ${count(most.length - limit, "other")}, ${sums(most.slice(limit).flatMap((m) => m.payments))}.`);
   }
   if (mine.length) lines.push(`Not counted: ${sums(mine)} moved between own accounts.`);
   return lines.join("\n");
@@ -175,7 +187,7 @@ export function unseen(banks: Bank[]): string {
   return never.length ? `${UNSEEN}\n${never.join(" and ")} ${never.length > 1 ? "have" : "has"} never given a scheduled payment so far, so approved ones may be missing here too.` : UNSEEN;
 }
 
-export function upcoming(waiting: Line[], booked: Line[], own: (p: Payment) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers">): string {
+export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers">): string {
   const until = addDays(today, days);
   const ahead = [...waiting, ...booked.filter((p) => p.day > today)].filter((p) => !p.day || p.day <= until || p.status === "PDNG").toSorted((a, b) => (a.day < b.day ? -1 : 1));
   const known = new Set(ahead.map((p) => payeeOf(p.who)));

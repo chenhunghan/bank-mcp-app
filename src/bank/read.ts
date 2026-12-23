@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { Unexpected } from "../tell.js";
 import { amountOf, isDay } from "../units.js";
 import { isObject, type Json } from "./client.js";
+import { kindOfCode, saysNoPayee } from "./kinds.js";
 
 export interface BankChoice {
   name: string;
@@ -38,6 +39,7 @@ export interface Payment {
   /** Negative when it went out */
   amount: number;
   currency: string;
+  /** The payee, or the payer. Many payments come without a name: then it's from the message, which has it too */
   who: string;
   message?: string;
   reference?: string;
@@ -167,6 +169,12 @@ export function readPayments(answer: Json): PageOfPayments {
   return page;
 }
 
+/** The first line of a message that could be a name: not a number or a day, nor "KORTTIOSTO", if another one says more */
+function payeeIn(lines: string[]): string | undefined {
+  const texts = lines.flatMap((l) => clean(l, 60) ?? []).filter((l) => /\p{L}{2}/u.test(l));
+  return texts.find((l) => !saysNoPayee(l)) ?? texts[0];
+}
+
 function readPayment(t: Json): Payment | undefined {
   const found = amountIn(t["transaction_amount"]);
   const days = [t["booking_date"], t["transaction_date"], t["value_date"]].map((d) => (isDay(d) ? d : undefined));
@@ -178,10 +186,11 @@ function readPayment(t: Json): Payment | undefined {
   const lines = Array.isArray(t["remittance_information"]) ? t["remittance_information"].filter((l) => typeof l === "string") : [];
   const name = isObject(t[out ? "creditor" : "debtor"]) ? (t[out ? "creditor" : "debtor"] as Json)["name"] : undefined;
   const account = t[out ? "creditor_account" : "debtor_account"];
-  const code = isObject(t["bank_transaction_code"]) ? t["bank_transaction_code"]["description"] : undefined;
-  const type = clean(code, 40);
-  const message = clean(lines.join(" "), 200);
-  const who = clean(name, 60) ?? clean(lines[0], 60) ?? type ?? "(no name)";
+  const code = isObject(t["bank_transaction_code"]) ? t["bank_transaction_code"] : {};
+  const type = clean(code["description"], 40) ?? kindOfCode(code["sub_code"]) ?? kindOfCode(code["code"]);
+  const message = clean(lines.join(" "), 500);
+  const named = clean(name, 60);
+  const who = named ?? payeeIn(lines) ?? type ?? clean(lines[0], 60) ?? "(no name)";
   const reference = textOf(t["reference_number"])?.replace(/\s/g, "");
   const other = isObject(account) ? textOf(account["iban"])?.replace(/\s/g, "") : undefined;
   return {
@@ -189,7 +198,7 @@ function readPayment(t: Json): Payment | undefined {
     amount: (out ? -1 : 1) * Math.abs(found.amount),
     currency: found.currency,
     who,
-    ...(message && message !== who && { message }),
+    ...(message && message !== named && { message }),
     ...(reference && /^[A-Z0-9]{1,35}$/i.test(reference) && { reference }),
     ...(other && /^[A-Z0-9]{8,34}$/i.test(other) && { other }),
     ...(type && type !== who && { type }),

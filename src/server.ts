@@ -5,7 +5,7 @@ import packageJson from "../package.json" with { type: "json" };
 import type { Payment } from "./bank/read.js";
 import type { Place } from "./place.js";
 import { recurring } from "./recurring.js";
-import { accountList, between, freshness, has, type Line, missing, paid, paymentList, periodOf, quoted, recurringList, spending, unseen, upcoming } from "./reports.js";
+import { accountList, between, freshness, has, type Line, lineOf, missing, paid, paymentList, periodOf, quoted, recurringList, SIDES_DAYS, spending, unseen, upcoming } from "./reports.js";
 import type { Account, Bank, Store } from "./store.js";
 import { nobody, type Sync } from "./sync.js";
 import { Tell } from "./tell.js";
@@ -54,7 +54,7 @@ interface Seen {
   /** Newest last */
   booked: Line[];
   waiting: Line[];
-  own: (p: Payment) => boolean;
+  own: (p: Line) => boolean;
   several: boolean;
   today: string;
 }
@@ -78,13 +78,17 @@ export function createServer({ store, sync, place, wayIn, now = Date.now }: Part
     const all = store.accounts();
     const accounts = o.account === undefined ? all : all.filter((a) => a.n === o.account);
     if (!accounts.length) throw new Tell(o.account === undefined ? nobody : `There's no account #${o.account}. bank_accounts lists them.`);
-    const booked = accounts.flatMap((a) => store.payments(a.n, o.from, o.to).map((p) => ({ ...p, account: a.n })));
+    // Of all accounts, and some days more, to see both sides of a transfer between them
+    const lines = all.flatMap((a) => store.payments(a.n, o.from && addDays(o.from, -SIDES_DAYS), o.to && addDays(o.to, SIDES_DAYS)).map((p) => lineOf(a, p)));
+    const waiting = all.flatMap((a) => a.waiting.map((p) => lineOf(a, p)));
+    const wanted = (p: Line) => accounts.some((a) => a.n === p.account);
+    const booked = lines.filter((p) => wanted(p) && p.day >= (o.from ?? "") && p.day <= (o.to ?? "9999"));
     return {
       banks: store.banks().filter((b) => accounts.some((a) => a.bank === b.n)),
       accounts,
       booked: accounts.length > 1 ? booked.toSorted((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)) : booked,
-      waiting: accounts.flatMap((a) => a.waiting.map((p) => ({ ...p, account: a.n }))),
-      own: between(all),
+      waiting: waiting.filter(wanted),
+      own: between(all, [...lines, ...waiting]),
       several: all.length > 1,
       today: dayOf(now()),
     };

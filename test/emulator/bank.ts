@@ -1,9 +1,10 @@
 /**
  * An imitation of Enable Banking and of one bank behind it, built from their
- * public documentation. Where that leaves something open, it does the less
- * helpful thing: new account ids at each consent, null for what's missing, an
- * empty page with a key, long history only just after a consent, and four
- * answers a day when nobody says that the person is there.
+ * public documentation, and from how one real bank's answers were built
+ * (payments.ts). Where those leave something open, it does the less helpful
+ * thing: new account ids at each consent, an empty page with a key, long
+ * history only just after a consent, and four answers a day when nobody says
+ * that the person is there.
  */
 import { createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -74,6 +75,8 @@ export class FakeBank {
   accounts: FakeAccount[];
   /** Whether the bank tells about scheduled payments */
   scheduled = true;
+  /** Whether it says in words what kind of payment something is, and when it was bought */
+  wordy = false;
   /** Payments on a page */
   size = 100;
   /** Answers a day, for each account and kind, without the person */
@@ -91,8 +94,8 @@ export class FakeBank {
   constructor() {
     const today = dayOf(Date.now());
     this.accounts = [
-      { hash: "hash-salary", iban: SALARY_ACCOUNT, type: "CACC", details: "Käyttötili", product: "Danske Käyttötili", usage: "PRIV", linked: true, balances: [{ type: "CLBD", amount: "1834.56", day: addDays(today, -1) }, { type: "ITAV", amount: "1815.86", day: null }], payments: [...waiting(today), ...twoYears(today)] },
-      { hash: "hash-savings", iban: SAVINGS_ACCOUNT, type: "SVGS", details: null, product: "Säästötili", usage: "PRIV", linked: true, balances: [{ type: "CLBD", amount: "7420.00", day: addDays(today, -1) }], payments: twoYears(today).filter((p) => p.account === SAVINGS_ACCOUNT).map((p) => ({ ...p, amount: p.amount.replace("-", ""), who: "TESTI TESTINEN", account: SALARY_ACCOUNT })) },
+      { hash: "hash-salary", iban: SALARY_ACCOUNT, type: "CACC", details: "Käyttötili", product: "Danske Käyttötili", usage: "PRIV", linked: true, balances: [{ type: "ITBD", amount: "1834.56", day: today }, { type: "ITAV", amount: "1815.86", day: today }], payments: [...waiting(today), ...twoYears(today)] },
+      { hash: "hash-savings", iban: SAVINGS_ACCOUNT, type: "SVGS", details: null, product: "Säästötili", usage: "PRIV", linked: true, balances: [{ type: "ITBD", amount: "7420.00", day: addDays(today, -1) }], payments: twoYears(today).filter((p) => p.account === SAVINGS_ACCOUNT).map((p) => ({ ...p, amount: p.amount.replace("-", ""), who: "TESTI TESTINEN", account: SALARY_ACCOUNT })) },
     ];
   }
 
@@ -159,6 +162,11 @@ export class FakeBank {
       return instead(h);
     };
     return go;
+  }
+
+  /** As the list of payments begins once all are here. How many there are depends on the day */
+  get all(): string {
+    return `${this.accounts.flatMap((a) => a.payments).filter((p) => !p.status).length} payments`;
   }
 
   asks = (path: RegExp, method = "GET"): Heard[] => this.heard.filter((h) => h.method === method && path.test(h.path));
@@ -228,7 +236,7 @@ export class FakeBank {
       if (this.asked.filter((a) => a.what === same).length >= this.perDay) return refuse("ASPSP_RATE_LIMIT_EXCEEDED", 429);
       this.asked.push({ what: same, at: this.now() });
     }
-    if (kind === "balances") return json({ balances: account.balances.map((b) => ({ name: "", balance_amount: { currency: "EUR", amount: b.amount }, balance_type: b.type, last_change_date_time: null, reference_date: b.day ?? null, last_committed_transaction: null })) });
+    if (kind === "balances") return json({ balances: account.balances.map((b) => ({ name: b.type === "ITAV" ? "Available" : "Booked", balance_amount: { currency: "EUR", amount: b.amount }, balance_type: b.type, last_change_date_time: null, reference_date: b.day ?? null, last_committed_transaction: null })) });
 
     const oldest = addDays(dayOf(this.now()), this.now() - session.at < HOUR ? -5000 : -90);
     const from = h.query.get("date_from");
@@ -236,7 +244,7 @@ export class FakeBank {
     if (!longest && from && from < oldest) return refuse("WRONG_TRANSACTIONS_PERIOD", 422);
     const first = longest || !from ? oldest : from;
     const status = h.query.get("transaction_status");
-    const all = account.payments.map(asTransaction).filter((t) => String(t["value_date"]) >= first && (!status || t["status"] === status) && (this.scheduled || t["status"] !== "SCHD"));
+    const all = account.payments.map((p, n) => asTransaction(p, n, this.wordy)).filter((t) => String(t["value_date"]) >= first && (!status || t["status"] === status) && (this.scheduled || t["status"] !== "SCHD"));
     const at = Number(h.query.get("continuation_key")?.split("-")[1] ?? 0);
     // A page can be empty and still not be the last
     if (h.query.get("continuation_key") === null && all.length > this.size) return json({ transactions: [], continuation_key: `${randomBytes(4).toString("hex")}-0` });

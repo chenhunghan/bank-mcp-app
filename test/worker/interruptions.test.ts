@@ -21,7 +21,7 @@ test("a consent is saved at once: it's still there when the server ends right af
   await at.restart();
   go();
   expect(await ask("bank_connect")).toMatch(/^“Danske Bank” is connected until /);
-  await until("all payments, though the person did nothing more", async () => (await ask("bank_payments")).startsWith("936 payments"));
+  await until("all payments, though the person did nothing more", async () => (await ask("bank_payments")).startsWith(at.bank.all));
   expect(at.bank.sessions.size).toBe(1);
 });
 
@@ -40,8 +40,10 @@ test("a long history that was interrupted goes on by itself, and doesn't begin a
   // Nobody asks anything here: it's what the person's own press began. The alarm is a minute later at most
   const before = at.bank.asks(PAYMENTS).length;
   await until("the bank to be asked again", () => at.bank.asks(PAYMENTS).length > before, 90_000);
-  await until("the last page", () => at.bank.asks(PAYMENTS).length >= 13, 30_000);
-  expect(await (await assistant(at))("bank_payments")).toMatch(/^936 payments/);
+  // Each account's pages, an empty one before many, and the one that was cut off
+  const pages = at.bank.accounts.map((a) => a.payments.length / at.bank.size).reduce((sum, n) => sum + Math.ceil(n) + (n > 1 ? 1 : 0), 1);
+  await until("the last page", () => at.bank.asks(PAYMENTS).length >= pages, 30_000);
+  expect(await (await assistant(at))("bank_payments")).toContain(at.bank.all);
   // The first pages weren't asked for again
   expect(at.bank.asks(PAYMENTS).filter((h) => !h.query.has("continuation_key"))).toHaveLength(2);
 }, 150_000);
@@ -69,7 +71,7 @@ test("nothing goes on by itself: without a question, the bank isn't asked", asyn
   const at = await server();
   const ask = await assistant(at);
   await at.connectBank();
-  await until("everything to be fetched", async () => (await ask("bank_payments")).startsWith("936 payments"));
+  await until("everything to be fetched", async () => (await ask("bank_payments")).startsWith(at.bank.all));
   const heard = at.bank.heard.length;
   await at.restart();
   await new Promise((r) => setTimeout(r, 4000));

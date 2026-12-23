@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Payment } from "../src/bank/read.js";
-import { recurring } from "../src/recurring.js";
+import { byPayee, recurring } from "../src/recurring.js";
 import { recurringList } from "../src/reports.js";
 import { addDays, addMonths } from "../src/units.js";
 
@@ -42,6 +42,23 @@ describe("payments that come again", () => {
     const weekly = Array.from({ length: 20 }, (_, i) => p(addDays("2026-08-01", i * 7), 20 + ((i * 7919) % 90), "TORI"));
     expect(find(weekly)).toEqual([]);
     expect(find([p("2026-11-10", 5), p("2026-12-10", 5)])).toEqual([]);
+  });
+  /** Without a name, `who` is from the message */
+  const unnamed = (list: Payment[], text: (i: number) => string, other?: string) => list.map((x, i): Payment => ({ ...x, who: text(i), message: text(i), ...(other && { other }) }));
+  test("without a name, the account tells that it's the same payee, whatever each message says", () => {
+    const names = ["TAMMIKUU", "HELMIKUU", "MAALISKUU"];
+    const rent = unnamed(months(9, () => 890), (i) => `VUOKRA ${names[i % 3]} ${i}`, "FI1410093000123458");
+    expect(find(rent)).toMatchObject([{ who: "VUOKRA", every: "every month", prices: [890] }]);
+    expect(byPayee(rent).map((g) => [g.who, g.payments.length])).toEqual([["VUOKRA", 9]]);
+    // No words in common: the newest one's
+    expect(find(unnamed(months(6, () => 30), (i) => ["JOOGA", "TREENI", "KERHO"][i % 3]!, "FI1410093000123458"))).toMatchObject([{ who: "KERHO", every: "every month" }]);
+  });
+  test("but an account that's paid at any time collects for many shops, and those stay apart", () => {
+    const shops = unnamed(Array.from({ length: 60 }, (_, i) => p(addDays("2026-06-01", i * 3 + (i % 2)), 5 + ((i * 7919) % 60))), (i) => `KAUPPA ${"ABC"[i % 3]}`, "FI1410093000123458");
+    expect(byPayee(shops).map((g) => g.who)).toEqual(["KAUPPA A", "KAUPPA B", "KAUPPA C"]);
+    // Nor does an account join payees that the bank names
+    const named = months(6, () => 30).map((x, i): Payment => ({ ...x, who: `KAUPPA ${"ABC"[i % 3]}`, message: "Kiitos", other: "FI1410093000123458" }));
+    expect(byPayee(named)).toHaveLength(3);
   });
   test("a name written in different ways is one payee, and currencies aren't mixed", () => {
     const names = ["Näyttö TV 123", "NÄYTTÖ TV", "NÄYTTÖ-TV 9"];

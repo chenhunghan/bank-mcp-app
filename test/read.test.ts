@@ -40,10 +40,29 @@ describe("payments", () => {
     const full = payment({ credit_debit_indicator: "CRDT", creditor: { name: "OMA NIMI" }, debtor: { name: "MAKSAJA" }, debtor_account: { iban: "FI21 1234 5600 0007 85" }, remittance_information: ["Kiitos", "paljon"], reference_number: "1 01 2", bank_transaction_code: { description: "TILISIIRTO" }, transaction_date: "2026-12-18" });
     expect(read(full).booked).toEqual([{ day: "2026-12-20", amount: 12500, currency: "EUR", who: "MAKSAJA", message: "Kiitos paljon", reference: "1012", other: "FI2112345600000785", type: "TILISIIRTO", bought: "2026-12-18" }]);
   });
-  test("takes the payee from the message, or the kind, when there's no name", () => {
-    expect(read(payment({ creditor: null, remittance_information: ["TORIKAHVILA", "HELSINKI"] })).booked[0]).toMatchObject({ who: "TORIKAHVILA", message: "TORIKAHVILA HELSINKI" });
-    expect(read(payment({ creditor: { name: null }, bank_transaction_code: { description: "NOSTO" } })).booked[0]).toMatchObject({ who: "NOSTO" });
-    expect(read(payment({ creditor: undefined })).booked[0]).toMatchObject({ who: "(no name)" });
+  test("takes the payee from the message when there's no name, past numbers, days and the kind of payment", () => {
+    const from = (...remittance_information: unknown[]) => read(payment({ creditor: null, remittance_information })).booked[0]!;
+    expect(from("TORIKAHVILA", "HELSINKI")).toMatchObject({ who: "TORIKAHVILA", message: "TORIKAHVILA HELSINKI" });
+    expect(from("KORTTIOSTO 23.12.", "00012345", "TORIKAHVILA 12", "HELSINKI").who).toBe("TORIKAHVILA 12");
+    expect(from("Osto TORIKAHVILA").who).toBe("Osto TORIKAHVILA");
+    // Nothing better: what kind of payment it is, or its number
+    expect(from("000123", "TILISIIRTO").who).toBe("TILISIIRTO");
+    expect(from("000123").who).toBe("000123");
+    expect(from()).toMatchObject({ who: "(no name)" });
+    // It's in the message too, so it can be told from a name that the bank gave
+    expect([from("VUOKRA").message, read(payment({ creditor: { name: "VUOKRA" }, remittance_information: ["VUOKRA"] })).booked[0]!.message]).toEqual(["VUOKRA", undefined]);
+  });
+  test("a message of tens of lines is kept in a sensible length", () => {
+    const { message } = read(payment({ remittance_information: Array.from({ length: 60 }, (_, i) => `Rivi numero ${i}`) })).booked[0]!;
+    expect(message).toMatch(/^Rivi numero 0 Rivi numero 1 .*…$/);
+    expect(message!.length).toBeLessThanOrEqual(501);
+  });
+  test("the kind: in the bank's words, else by an international code that says something", () => {
+    const type = (bank_transaction_code: unknown) => read(payment({ bank_transaction_code })).booked[0]!.type;
+    expect(type({ description: "NOSTO", code: "CCRD", sub_code: "POSD" })).toBe("NOSTO");
+    expect(type({ description: null, code: "ICDT", sub_code: "STDO" })).toBe("standing order");
+    for (const none of [{ description: null, code: "ICDT", sub_code: "NTAV" }, { code: "12", sub_code: "32" }, { sub_code: "constructor" }, null]) expect(type(none)).toBeUndefined();
+    expect(read(payment({ creditor: null, bank_transaction_code: { sub_code: "CWDL" } })).booked[0]!.who).toBe("cash withdrawal");
   });
   test("tells apart what's booked, what's on the way, and what never was", () => {
     const { booked, waiting, unread } = read(payment(), payment({ status: "PDNG", booking_date: null }), payment({ status: "SCHD", booking_date: null, value_date: "2027-01-02" }), payment({ status: "NEWS" }), payment({ status: "CNCL" }), payment({ status: "RJCT" }), payment({ status: undefined }));

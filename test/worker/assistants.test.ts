@@ -130,7 +130,7 @@ describe("the same as on a person's own computer", () => {
     const person = { "CF-Connecting-IP": "192.0.2.7", "User-Agent": "Mozilla/5.0 (test)", "Accept-Language": "fi", Accept: "text/html" };
     await at.get(`${new URL(address).pathname}${new URL(address).search}`, { headers: person });
     const client = await at.assistant();
-    expect(await call(client, "bank_payments")).toContain("936 payments");
+    expect(await call(client, "bank_payments")).toContain(at.bank.all);
     const psu = (heard: typeof at.bank.heard) => heard.map((h) => Object.fromEntries(Object.entries(h.headers).filter(([name]) => name.startsWith("psu-"))));
     const first = psu(at.bank.asks(/^\/accounts\//));
     expect(first.length).toBeGreaterThan(3);
@@ -147,7 +147,7 @@ test("writes nothing to a log, and no key, id, name or number to the storage as 
   await at.connectBank();
   const { access_token } = await at.connect();
   const client = await at.assistant(access_token);
-  expect(await call(client, "bank_payments", { limit: 60 })).toContain("936 payments");
+  expect(await call(client, "bank_payments", { limit: 60 })).toContain(at.bank.all);
   // What usually makes programs write to a log: a wrong token, a wrong PIN, wrong questions, and answers that nobody understands
   await mcp(at.origin, { Authorization: "Bearer wrong" });
   await fetch(`${at.origin}/token`, { method: "POST", body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: "a:b:c" }) });

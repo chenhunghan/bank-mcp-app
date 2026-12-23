@@ -93,8 +93,10 @@ async function main(command: string | undefined): Promise<void> {
     case "reset": {
       const folder = openFolder();
       let fine = true;
+      let app: string | undefined;
       try {
         const store = openStore(folder);
+        app = store.note("app")?.id;
         fine = await partsOf(store, folder).setup.deleteAll();
         store.close();
       } catch (err) {
@@ -104,7 +106,7 @@ async function main(command: string | undefined): Promise<void> {
       }
       say(`Everything saved is deleted from ${folder}.`);
       if (!fine) say("It isn't certain that your bank's consent has ended. End it at https://enablebanking.com/data-sharing-consents/");
-      say("Your application at Enable Banking stays until you remove it at https://enablebanking.com/cp/applications");
+      say(`${app ? `Your application ${app} at Enable Banking` : "An application at Enable Banking"} stays until you remove it at https://enablebanking.com/cp/applications`);
       break;
     }
     default:

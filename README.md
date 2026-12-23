@@ -58,7 +58,7 @@ Both do the same, and are free.
 | Fetching more than 4 times a day | with a button on your server's page | isn't possible at most banks |
 | You need | a Cloudflare and a GitHub account | [Node.js](https://nodejs.org) 22.19 or newer |
 
-If you use both, register at Enable Banking once for each. Then you can end one without the other.
+If you use both, register at Enable Banking once for each. Then you can end one without the other. Their names there end in "server" and "computer".
 
 ## On Cloudflare
 

@@ -9,6 +9,8 @@ import type { Language } from "./html.js";
 export const link = (href: string, text: string) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
 
 export const PANEL = "https://enablebanking.com/cp/applications";
+/** Enough of an application's id to tell it from the person's others, which can have the same name */
+export const startOf = (id: string): string => id.slice(0, 8);
 const CONSENTS = "https://enablebanking.com/data-sharing-consents/";
 
 const en = {
@@ -68,7 +70,7 @@ const en = {
   isPublic: "That's a public key, and the private one is needed. Choose the file that was saved when you pressed Register.",
   isLocked: "That key is locked with a password. Choose the file that was saved when you pressed Register.",
   tooLarge: "That file is too large to be the key. Choose the file that was saved when you pressed Register.",
-  unknown: "Enable Banking doesn't know this key. Is its application still on their page?",
+  unknown: (id: string) => `Enable Banking doesn't know this key. Is application ${startOf(id)}… still on their page?`,
   sandbox: "That application is a Sandbox. Add a new one, with Production.",
   silent: "Enable Banking didn't answer. Try again in a moment.",
   whichTitle: "Which application is it?",
@@ -77,21 +79,21 @@ const en = {
   id: "Application id",
   otherFile: "Choose another file",
   notAnId: "That isn't an id. It has 32 letters and numbers, and lines between.",
-  unknownId: "Enable Banking doesn't know this id together with your file.",
+  unknownId: "Your file isn't this application's. If you have several, try another one's id.",
   addressTitle: "Add this address to your application",
-  /** HTML list */
-  addressSteps: [`On ${link(PANEL, "their page")}, open the menu <b>⋮</b> beside your application. Choose <b>Edit</b>.`, "Paste the address on a line of its own.", "Press <b>Save</b>, and come back to this tab."],
+  /** HTML list. Their page shows the id in its heading, and no names beside its fields */
+  addressSteps: (id: string) => [`Open ${link(`${PANEL}/${id}/edit`, "your application")}. Check that its id begins with <b>${startOf(id)}</b>.`, "Paste the address on a line of its own, below what's there. Keep both.", "Press <b>Save</b>, and come back to this tab."],
   addressSaved: "I saved it",
   addressWhy: "Why?",
   addressWhyMore: "From your bank you're sent back only to an address that's listed there. This one isn't yet.",
-  addressNotYet: "It isn't there yet. Is the whole address on a line of its own, and did you press Save?",
+  addressNotYet: (id: string) => `It isn't there yet. Did you change application ${startOf(id)}…, and press Save?`,
   linkTitle: "Link your accounts",
   /** HTML list */
-  linkSteps: [`On ${link(PANEL, "their page")}, press <b>Activate by linking accounts</b>.`, "Choose Finland, your bank (<b>ASPSP</b>) and <b>personal</b>. Press <b>Link</b>.", "Sign in at your bank and choose your accounts.", "When their page says <b>Active</b>, come back to this tab."],
+  linkSteps: (id: string) => [`On ${link(PANEL, "their page")}, find the id beginning with <b>${startOf(id)}</b>.`, "There, press <b>Activate by linking accounts</b> or <b>Link accounts</b>.", "Choose Finland, your bank (<b>ASPSP</b>) and <b>personal</b>. Press <b>Link</b>.", "At your bank, choose your accounts.", "When it says <b>Active</b>, come back to this tab."],
   linked: "I've linked them",
   linkSame: "Only your own accounts",
   linkSameMore: "Enable Banking's terms allow this for a private person's own accounts: not a company's, and not somebody else's.",
-  notActive: "The application isn't active yet. Has your bank's page taken you back to Enable Banking?",
+  notActive: (id: string) => `Not active yet. Did you link accounts to application ${startOf(id)}…?`,
 
   // A bank
   whichBank: "Which bank?",
@@ -159,7 +161,7 @@ const en = {
   notEnded: `Enable Banking didn't confirm that the permission has ended. ${link(CONSENTS, "End it there yourself")}.`,
   alsoThere: "Is it gone at Enable Banking too?",
   /** HTML */
-  alsoThereMore: `The permissions are. Your application stays until you remove it on ${link(PANEL, "their page")}: its menu has <b>Remove</b>.`,
+  alsoThereMore: (id?: string) => `The permissions are. ${id ? `The application whose id begins with <b>${startOf(id)}</b> stays until you ${link(`${PANEL}/${id}/remove`, "remove it there")}.` : `An application stays until you remove it on ${link(PANEL, "their page")}: its menu has <b>Remove</b>.`}`,
   refusedTitle: "Your key isn't accepted any more",
   refusedMore: "Enable Banking may have removed your application. Your saved payments stay when you register a new one.",
   registerAgain: "Register again",
@@ -215,7 +217,7 @@ const fi: BankWords = {
   isPublic: "Tämä on julkinen avain, ja tarvitaan yksityinen. Valitse tiedosto, joka tallentui, kun painoit Register.",
   isLocked: "Tämä avain on lukittu salasanalla. Valitse tiedosto, joka tallentui, kun painoit Register.",
   tooLarge: "Tiedosto on liian suuri ollakseen avain. Valitse se, joka tallentui, kun painoit Register.",
-  unknown: "Enable Banking ei tunne tätä avainta. Onko sen sovellus yhä heidän sivullaan?",
+  unknown: (id) => `Enable Banking ei tunne tätä avainta. Onko sovellus ${startOf(id)}… yhä heidän sivullaan?`,
   sandbox: "Tuo sovellus on Sandbox. Lisää uusi ja valitse Production.",
   silent: "Enable Banking ei vastannut. Yritä hetken kuluttua uudelleen.",
   whichTitle: "Mikä sovellus se on?",
@@ -223,19 +225,19 @@ const fi: BankWords = {
   id: "Sovelluksen tunniste",
   otherFile: "Valitse toinen tiedosto",
   notAnId: "Tämä ei ole tunniste. Siinä on 32 kirjainta ja numeroa ja niiden välissä viivoja.",
-  unknownId: "Enable Banking ei tunne tätä tunnistetta yhdessä tiedostosi kanssa.",
+  unknownId: "Tiedostosi ei ole tämän sovelluksen. Jos sinulla on niitä useita, kokeile toisen tunnistetta.",
   addressTitle: "Lisää tämä osoite sovellukseesi",
-  addressSteps: [`Avaa ${link(PANEL, "heidän sivullaan")} valikko <b>⋮</b> sovelluksesi vierestä. Valitse <b>Edit</b>.`, "Liitä osoite omalle rivilleen.", "Paina <b>Save</b> ja palaa tähän välilehteen."],
+  addressSteps: (id) => [`Avaa ${link(`${PANEL}/${id}/edit`, "sovelluksesi")}. Tarkista, että sen tunnisteen alku on <b>${startOf(id)}</b>.`, "Liitä tämä osoite omalle rivilleen siellä olevan alle. Säilytä molemmat.", "Paina <b>Save</b> ja palaa tähän välilehteen."],
   addressSaved: "Tallensin sen",
   addressWhy: "Miksi?",
   addressWhyMore: "Pankistasi pääset takaisin vain osoitteeseen, joka on siellä luettelossa. Tämä ei ole vielä.",
-  addressNotYet: "Se ei ole siellä vielä. Onko koko osoite omalla rivillään, ja painoitko Save?",
+  addressNotYet: (id) => `Se ei ole siellä vielä. Muutitko sovellusta ${startOf(id)}…, ja painoitko Save?`,
   linkTitle: "Liitä tilisi sovellukseen",
-  linkSteps: [`Paina ${link(PANEL, "heidän sivullaan")} <b>Activate by linking accounts</b>.`, "Valitse Finland, pankkisi (<b>ASPSP</b>) ja <b>personal</b>. Paina <b>Link</b>.", "Tunnistaudu pankissasi ja valitse tilisi.", "Kun heidän sivullaan lukee <b>Active</b>, palaa tähän välilehteen."],
+  linkSteps: (id) => [`Etsi ${link(PANEL, "heidän sivultaan")} tunniste, jonka alku on <b>${startOf(id)}</b>.`, "Paina sen kohdalla <b>Activate by linking accounts</b> tai <b>Link accounts</b>.", "Valitse Finland, pankkisi (<b>ASPSP</b>) ja <b>personal</b>. Paina <b>Link</b>.", "Valitse tilisi pankissasi.", "Kun siinä lukee <b>Active</b>, palaa tähän välilehteen."],
   linked: "Liitin ne",
   linkSame: "Vain omat tilisi",
   linkSameMore: "Enable Bankingin ehdot sallivat tämän yksityishenkilön omille tileille: ei yrityksen eikä kenenkään toisen tileille.",
-  notActive: "Sovellus ei ole vielä käytössä. Palauttiko pankkisi sivu sinut Enable Bankingiin?",
+  notActive: (id) => `Se ei ole vielä käytössä. Liititkö tilisi sovellukseen ${startOf(id)}…?`,
 
   whichBank: "Mikä pankki?",
   whichMore: "Se, jonka tilejä juuri liitit.",
@@ -299,7 +301,7 @@ const fi: BankWords = {
   deleted: "Kaikki on poistettu täältä",
   notEnded: `Enable Banking ei vahvistanut, että lupa on päättynyt. ${link(CONSENTS, "Päätä se siellä itse")}.`,
   alsoThere: "Onko se poissa myös Enable Bankingista?",
-  alsoThereMore: `Luvat ovat. Sovelluksesi pysyy, kunnes poistat sen ${link(PANEL, "heidän sivullaan")}: sen valikossa on <b>Remove</b>.`,
+  alsoThereMore: (id) => `Luvat ovat. ${id ? `Sovellus, jonka tunnisteen alku on <b>${startOf(id)}</b>, pysyy, kunnes ${link(`${PANEL}/${id}/remove`, "poistat sen siellä")}.` : `Sovellus pysyy, kunnes poistat sen ${link(PANEL, "heidän sivullaan")}: sen valikossa on <b>Remove</b>.`}`,
   refusedTitle: "Avaintasi ei enää hyväksytä",
   refusedMore: "Enable Banking on ehkä poistanut sovelluksesi. Tallennetut tapahtumasi säilyvät, kun rekisteröit uuden.",
   registerAgain: "Rekisteröidy uudelleen",

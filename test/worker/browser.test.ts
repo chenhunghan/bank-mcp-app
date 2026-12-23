@@ -69,7 +69,7 @@ async function person(bank: FakeBank, options: BrowserContextOptions) {
       await page.getByRole("button", { name: w.copied }).nth(Object.keys(copied).length).waitFor();
       copied[name] = await clipboard(page);
     }
-    expect(copied["Application name"]).toBe("bank-mcp-app");
+    expect(copied["Application name"]).toMatch(/^bank-mcp-app (server|computer)$/);
     // Registering there saves the key's file
     const { id, name, text } = bank.register(copied["Allowed redirect URLs"]!, { active: false });
     await panel.close();

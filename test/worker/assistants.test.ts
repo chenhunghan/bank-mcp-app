@@ -19,7 +19,10 @@ describe("connecting", () => {
     const metadata = (await (await fetch(`${at.origin}/.well-known/oauth-authorization-server`)).json()) as { registration_endpoint: string };
     expect(metadata.registration_endpoint).toBe(`${at.origin}/register`);
     expect((await at.get("/nothing")).status).toBe(404);
-    expect(await (await at.get("/muse.md")).text()).toContain(`${at.origin}/mcp`);
+    const guide = await (await at.get("/muse.md")).text();
+    expect(guide).toContain(`${at.origin}/mcp`);
+    // Access lasts an hour, so an assistant that never refreshes it would be out
+    expect(guide).toContain(`\`${at.origin}/token\`, for exchanging the code after sign-in and for refreshing access later, never for registering`);
   });
 
   test("another browser can't allow what this one was asked, and a second press connects nothing more", async () => {

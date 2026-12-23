@@ -135,6 +135,16 @@ describe("a bank is connected only by the owner", () => {
     expect(cookies.size).toBeGreaterThan(0);
   });
 
+  test("a file that's too large is refused, also when nobody said how large it is", async () => {
+    const at = await server();
+    await at.send("/settings", { pin: PIN, to: "/bank" });
+    let left = 100;
+    const body = new ReadableStream<Uint8Array>({ pull: (c) => (left-- ? c.enqueue(new Uint8Array(100_000)) : c.close()) });
+    const res = await at.get("/bank?show=file", { method: "POST", headers: { Origin: at.origin, "Content-Type": "multipart/form-data; boundary=x" }, body, duplex: "half" } as RequestInit);
+    expect(await res.text()).toContain(BANK_WORDS.en.tooLarge);
+    expect(left).toBe(-1);
+  });
+
   test("somebody else's consent isn't taken, and doesn't spoil the one that's open", async () => {
     const at = await server();
     await at.registers();

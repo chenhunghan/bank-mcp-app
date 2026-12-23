@@ -6,7 +6,7 @@
  * A consent that nobody started here is refused: what comes back must have the
  * `state` of the one that's open, once, and only the person can open one.
  */
-import { idIn, type NotAKey, readKey } from "./bank/app.js";
+import { type App, idIn, type NotAKey, readKey } from "./bank/app.js";
 import { type EnableBanking, type Known, Refused } from "./bank/client.js";
 import { presenceOf, type Visitor } from "./bank/presence.js";
 import { type BankChoice, readBanks, readSession } from "./bank/read.js";
@@ -23,10 +23,12 @@ const COUNTRY = "FI";
 
 /** How far the registration is. `not-yet`: there's a key, but not known for which application */
 export type Registered = "no-key" | "not-yet" | "yes";
-/** What Enable Banking says about an application. `address`: it's the right one, but doesn't list the address to come back to */
-export type Checked = "active" | "inactive" | "unknown" | "sandbox" | "address" | "not-an-id" | "silent";
+/** What Enable Banking says about an application. `address`: it's the right one, but doesn't list the address to come back to. `busy`: a bank is connected through another one */
+export type Checked = "active" | "inactive" | "unknown" | "sandbox" | "address" | "not-an-id" | "silent" | "busy";
 /** `none`: no account was linked. `business`: only a company's. `no`: the person said no at the bank. `other`: from another try. `nothing`: none is open */
 export type Ended = "done" | "none" | "business" | "no" | "failed" | "silent" | "other" | "nothing";
+
+const sameApp = (a: App | undefined, b: App): boolean => a?.key === b.key && a.id === b.id;
 
 export class Setup {
   private finishing: Promise<Ended> | undefined;
@@ -46,6 +48,10 @@ export class Setup {
     const app = this.store.note("app");
     return !app ? "no-key" : app.id ? "yes" : "not-yet";
   }
+  /** A connected bank answers only through the application that it was connected with, so then it can't be changed */
+  busy(): boolean {
+    return this.store.banks().some((b) => b.session);
+  }
   private known(): Known {
     const app = this.store.note("app");
     if (!app?.id) throw new Refused("app");
@@ -63,6 +69,7 @@ export class Setup {
     const id = idIn(name);
     return this.place.alone(async () => {
       if (id) return this.look({ ...found, back, id }, back);
+      if (this.busy()) return "busy";
       this.store.setNote("app", { ...found, back });
       return "which";
     });
@@ -85,15 +92,16 @@ export class Setup {
   }
   /** Asks Enable Banking about an application, and keeps it once they know it together with its key. */
   private async look(app: Known, back: string): Promise<Checked> {
-    const had = this.store.note("app")?.key;
+    const had = this.store.note("app");
     try {
       const said = await this.bank.application(app);
       const { active, environment, redirect_urls: listed } = said;
       if (typeof active !== "boolean" || typeof environment !== "string") throw new Unexpected("an application without its state");
       if (environment !== "PRODUCTION") return "sandbox";
       const fits = [back, app.back].find((url) => Array.isArray(listed) && listed.includes(url));
+      if (this.busy() && !sameApp(had, app)) return "busy";
       // Everything may have been deleted meanwhile
-      if (this.store.note("app")?.key === had) {
+      if (this.store.note("app")?.key === had?.key) {
         this.store.setNote("app", { ...app, back: fits ?? back });
         this.store.setNote("refused", undefined);
       }
@@ -160,8 +168,8 @@ export class Setup {
     try {
       const app = this.known();
       const session = readSession(await this.place.alone(() => this.bank.session(app, code, presenceOf(visitor, open.needs))));
-      // Everything was deleted, or another one was started, while the bank answered
-      const wanted = this.store.note("open")?.state === open.state;
+      // Everything was deleted, or another one was started, or another key was given, while the bank answered
+      const wanted = this.store.note("open")?.state === open.state && sameApp(this.store.note("app"), app);
       if (!wanted || !session.accounts.length) {
         await this.end(app, session.id);
         return !wanted ? "failed" : session.business ? "business" : "none";

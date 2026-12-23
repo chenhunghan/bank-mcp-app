@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { type NotAKey, Passes, readKey } from "../src/bank/app.js";
 import { OPEN_MS } from "../src/setup.js";
 import { pair } from "./emulator/bank.js";
-import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
+import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN, until } from "./support/setup.js";
 
 const back = (address: string) => new URL(address).searchParams;
 
@@ -69,6 +69,45 @@ describe("the application", () => {
     expect(store.note("app")!.back).toBe(BACK);
   });
 
+  test("isn't changed under a bank that gets connected meanwhile, whichever is first", async () => {
+    const both = async () => {
+      const all = await registered();
+      await all.setup.start("Danske Bank", "en", UNKNOWN);
+      const allowed = back(all.bank.allowAt(all.setup.waiting()!.url));
+      const other = all.bank.register(BACK, { key: 1 });
+      const heard = (path: RegExp, method?: string) => until("the first of them to ask", () => all.bank.asks(path, method).length > 0);
+      return { ...all, other, heard, finish: () => all.setup.finish(allowed, UNKNOWN), take: (name = other.name) => all.setup.take(other.text, name, BACK) };
+    };
+    {
+      const { bank, setup, store, id, finish, take, heard } = await both();
+      const go = bank.hold(/^\/sessions$/);
+      const finished = finish();
+      await heard(/^\/sessions$/, "POST");
+      const taken = take();
+      go();
+      expect([await finished, await taken]).toEqual(["done", "busy"]);
+      expect(await take("no-id.pem")).toBe("busy");
+      expect(store.note("app")!.id).toBe(id);
+      // The one that it's connected with may be looked at again
+      expect(await setup.check(BACK)).toBe("active");
+      expect(await setup.take(pair().privateKey, `${id}.pem`, BACK)).toBe("active");
+    }
+    {
+      const { bank, store, other, finish, take, heard } = await both();
+      bank.heard.length = 0;
+      const go = bank.hold(/^\/application$/);
+      const taken = take();
+      await heard(/^\/application$/);
+      const finished = finish();
+      go();
+      expect([await finished, await taken]).toEqual(["failed", "active"]);
+      expect(store.note("app")!.id).toBe(other.id);
+      // What the bank allowed for the other one doesn't go on
+      expect(store.banks()).toEqual([]);
+      expect([...bank.sessions.values()].map((s) => s.ended)).toEqual(["CLOSED_SESSION"]);
+    }
+  });
+
   test("a file that isn't the key: said in one word, without what's in it", async () => {
     const rsa = (bits: number) => generateKeyPairSync("rsa", { modulusLength: bits }).privateKey;
     const { privateKey: ec } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -106,6 +145,7 @@ describe("the application", () => {
     expect(await setup.finish(back(bank.allowAt(setup.waiting()!.url)), UNKNOWN)).toBe("done");
     expect(await setup.check(BACK)).toBe("active");
     // Only the id was missing
+    await setup.disconnect(1);
     store.setNote("app", old);
     expect(setup.registered()).toBe("not-yet");
     expect(await setup.check(BACK, id)).toBe("active");

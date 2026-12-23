@@ -44,7 +44,7 @@ describe("payments that come again", () => {
     expect(find([p("2026-11-10", 5), p("2026-12-10", 5)])).toEqual([]);
   });
   /** Without a name, `who` is from the message */
-  const unnamed = (list: Payment[], text: (i: number) => string, other?: string) => list.map((x, i): Payment => ({ ...x, who: text(i), message: text(i), ...(other && { other }) }));
+  const unnamed = (list: Payment[], text: (i: number) => string, other?: string) => list.map((x, i): Payment => ({ ...x, who: text(i), unnamed: true, message: text(i), ...(other && { other }) }));
   test("without a name, the account tells that it's the same payee, whatever each message says", () => {
     const names = ["TAMMIKUU", "HELMIKUU", "MAALISKUU"];
     const rent = unnamed(months(9, () => 890), (i) => `VUOKRA ${names[i % 3]} ${i}`, "FI1410093000123458");
@@ -59,6 +59,17 @@ describe("payments that come again", () => {
     // Nor does an account join payees that the bank names
     const named = months(6, () => 30).map((x, i): Payment => ({ ...x, who: `KAUPPA ${"ABC"[i % 3]}`, message: "Kiitos", other: "FI1410093000123458" }));
     expect(byPayee(named)).toHaveLength(3);
+    // Also when the message has their name too, and others without a name are paid there regularly
+    const twice = named.map((x): Payment => ({ ...x, message: `Lasku ${x.who}` }));
+    expect(byPayee(twice)).toHaveLength(3);
+    expect(byPayee(sorted(twice, unnamed(months(6, () => 12), (i) => `KERHO ${i}`, "FI1410093000123458"))).map((g) => g.payments.length)).toEqual([2, 6, 2, 2]);
+  });
+  test("a payee whose name comes only sometimes is one payee", () => {
+    const other = "FI1410093000123458";
+    const all = unnamed(months(6, () => 25), () => "KUNTOSALI", other).map((x, i): Payment => (i % 2 ? { day: x.day, amount: x.amount, currency: x.currency, who: "Kuntosali", other } : x));
+    expect(byPayee(all)).toHaveLength(1);
+    expect(find(all)).toMatchObject([{ every: "every month", prices: [25] }]);
+    expect(byPayee(months(6, () => 25).map((x, i): Payment => (i % 2 ? { ...x, other } : { ...x, unnamed: true, message: x.who, other })))).toHaveLength(1);
   });
   test("a name written in different ways is one payee, and currencies aren't mixed", () => {
     const names = ["Näyttö TV 123", "NÄYTTÖ TV", "NÄYTTÖ-TV 9"];

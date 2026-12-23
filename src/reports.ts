@@ -38,12 +38,21 @@ export const lineOf = (a: Account, { other, ...p }: Payment): Line => ({ ...p, .
  */
 export function between(accounts: Account[], lines: Line[]): (p: Line) => boolean {
   const own = new Map(accounts.flatMap((a) => (a.iban ? [[a.iban, a.n] as const] : [])));
-  const said = new Set(lines.filter((p) => p.other !== undefined && own.has(p.other)));
+  const goesTo = (p: Line) => (p.other === undefined ? undefined : own.get(p.other));
+  const said = lines.filter((p) => goesTo(p) !== undefined);
   const found = new Set(said);
-  for (const p of said) {
-    const sides = lines.filter((s) => s.account === own.get(p.other ?? "") && s.amount === -p.amount && s.currency === p.currency && Math.abs(daysBetween(p.day, s.day)) <= SIDES_DAYS);
-    const side = sides.some((s) => said.has(s)) ? undefined : sides.find((s) => s.other === undefined && !found.has(s));
-    if (side) found.add(side);
+  const paired = new Set<Line>();
+  // Each has one other side. Those that name each other come first, so that one that names nobody is left for whom it belongs to
+  for (const names of [true, false]) {
+    for (const p of said) {
+      if (paired.has(p)) continue;
+      const side = lines.find(
+        (s) => !paired.has(s) && s.account === goesTo(p) && (names ? goesTo(s) === p.account : s.other === undefined) && s.amount === -p.amount && s.currency === p.currency && Math.abs(daysBetween(p.day, s.day)) <= SIDES_DAYS,
+      );
+      if (!side) continue;
+      paired.add(p).add(side);
+      found.add(side);
+    }
   }
   return (p) => found.has(p);
 }
@@ -92,8 +101,8 @@ const WAITING: Record<string, string> = { PDNG: "pending", HOLD: "on hold", SCHD
 export const statusOf = (p: Payment): string => (p.status ? (WAITING[p.status] ?? "not booked yet") : "booked");
 
 export function line(p: Line, o: Pick<ListOptions, "details" | "numbers" | "several">): string {
-  // The payee may be from the message: that isn't said twice
-  const rest = p.message?.replace(p.who, "").replace(/\s+/g, " ").trim();
+  // A payee from the message isn't said twice
+  const rest = p.unnamed ? ` ${p.message ?? ""} `.replace(` ${p.who} `, " ").trim() : p.message;
   const message = rest && quoted(o.details ? rest : cut(rest, 40));
   const more = o.details
     ? [p.type && `kind ${quoted(p.type)}`, p.reference && `reference ${p.reference}`, p.other && `account ${o.numbers ? p.other : short(p.other)}`, p.bought && `bought ${p.bought}`].filter(Boolean).join(", ")

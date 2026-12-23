@@ -111,6 +111,8 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
         return from === address ? address(w.addressNotYet) : to(at("address", more));
       case "which":
         return to(at("which"));
+      case "busy":
+        return to(ask.to(""));
       case "unknown":
         return before ? refused() : from(from === which ? w.unknownId : w.unknown);
       default:
@@ -186,8 +188,6 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
   };
   const sure = (title: string, why: string, action: string, label: string, back: string, more: Record<string, string> = {}) => show({ title, body: `<p>${why}</p>${end(press(action, label, "go", more), quiet(back, w.keep))}` });
   const gone = (title: string, confirmed: boolean, ...more: string[]) => show({ title, above: TICK, body: `${confirmed ? "" : `<p class="warn">${w.notEnded}</p>`}${end(ask.home || store.banks().length ? go(ask.home?.settings ?? ask.to(""), w.back) : "", ...more)}` });
-  /** A connected bank answers only through the application that it was connected with */
-  const busy = store.banks().some((b) => b.session);
   const bankOf = (n: string | null) => store.banks().find((b) => String(b.n) === n);
 
   try {
@@ -206,7 +206,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
         setup.restart();
         return to(at("sign-in"));
       case "file":
-        if (busy) return to(ask.to(""));
+        if (setup.busy()) return to(ask.to(""));
         return sent.has("large") ? file(w.tooLarge) : checked(await setup.take(sent.get("file") ?? "", sent.get("file name") ?? "", ask.back), file);
       case "id":
         return checked(await setup.check(ask.back, sent.get("id") ?? ""), which);
@@ -233,7 +233,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
 
     const wanted = ask.query.get("show");
     if (wanted === "delete" && setup.registered() !== "no-key") return sure(w.deleteTitle, w.deleteWhy, "delete", w.deleteAll, ask.to(""));
-    if (!busy) {
+    if (!setup.busy()) {
       if (wanted === "sign-in") return signIn();
       if (wanted === "form") return form();
       if (wanted === "file") return file();

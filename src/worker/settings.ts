@@ -8,7 +8,7 @@
 import updateWorkflow from "../../docs/update-bank-mcp-app.yml";
 import { prefilledUrl, TEMPLATE_PATH, WORKFLOW_PATH } from "../../scripts/update-link.mjs";
 import { FROM_BROWSER } from "../bank/presence.js";
-import { MOST_BYTES, readForm, tooLarge } from "../form.js";
+import { readForm } from "../form.js";
 import { ask, escapeHtml, type Language, pick, TICK } from "../html.js";
 import { assistantAt } from "./assistants.js";
 import { forgotPin, pinInput, pinProblem } from "./authorize.js";
@@ -31,7 +31,7 @@ export async function ownPages(request: Request, env: Env): Promise<Response> {
   const v = view(request, env);
   const url = new URL(request.url);
   if (request.method !== "GET" && request.method !== "POST") return new Response(null, { status: 405 });
-  const form = request.method !== "POST" ? undefined : Number(request.headers.get("Content-Length")) > MOST_BYTES ? tooLarge() : await readForm(request);
+  const form = request.method === "POST" ? await readForm(request.headers.get("Content-Type"), request.body) : undefined;
   if (form && !ours(request)) return v.show({ title: v.w.startAgain, status: 403, body: `<p>${v.w.nothingChanged}</p><div class="end">${goLink("/settings", v.w.openSettings)}</div>` });
 
   if (form?.has("pin")) return enter(request, v, form);

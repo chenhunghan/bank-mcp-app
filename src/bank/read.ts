@@ -39,8 +39,10 @@ export interface Payment {
   /** Negative when it went out */
   amount: number;
   currency: string;
-  /** The payee, or the payer. Many payments come without a name: then it's from the message, which has it too */
+  /** The payee, or the payer */
   who: string;
+  /** The bank gave no name. Then `who` is from the message, which has it too */
+  unnamed?: true;
   message?: string;
   reference?: string;
   /** The other side's account number */
@@ -198,6 +200,7 @@ function readPayment(t: Json): Payment | undefined {
     amount: (out ? -1 : 1) * Math.abs(found.amount),
     currency: found.currency,
     who,
+    ...(!named && { unnamed: true }),
     ...(message && message !== named && { message }),
     ...(reference && /^[A-Z0-9]{1,35}$/i.test(reference) && { reference }),
     ...(other && /^[A-Z0-9]{8,34}$/i.test(other) && { other }),

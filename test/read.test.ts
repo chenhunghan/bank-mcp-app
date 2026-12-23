@@ -42,15 +42,18 @@ describe("payments", () => {
   });
   test("takes the payee from the message when there's no name, past numbers, days and the kind of payment", () => {
     const from = (...remittance_information: unknown[]) => read(payment({ creditor: null, remittance_information })).booked[0]!;
-    expect(from("TORIKAHVILA", "HELSINKI")).toMatchObject({ who: "TORIKAHVILA", message: "TORIKAHVILA HELSINKI" });
+    expect(from("TORIKAHVILA", "HELSINKI")).toMatchObject({ who: "TORIKAHVILA", unnamed: true, message: "TORIKAHVILA HELSINKI" });
     expect(from("KORTTIOSTO 23.12.", "00012345", "TORIKAHVILA 12", "HELSINKI").who).toBe("TORIKAHVILA 12");
     expect(from("Osto TORIKAHVILA").who).toBe("Osto TORIKAHVILA");
     // Nothing better: what kind of payment it is, or its number
     expect(from("000123", "TILISIIRTO").who).toBe("TILISIIRTO");
     expect(from("000123").who).toBe("000123");
     expect(from()).toMatchObject({ who: "(no name)" });
-    // It's in the message too, so it can be told from a name that the bank gave
-    expect([from("VUOKRA").message, read(payment({ creditor: { name: "VUOKRA" }, remittance_information: ["VUOKRA"] })).booked[0]!.message]).toEqual(["VUOKRA", undefined]);
+    // A name that the bank gave isn't kept twice, and is known from one that's from the message
+    const named = (...remittance_information: string[]) => read(payment({ creditor: { name: "VUOKRA" }, remittance_information })).booked[0]!;
+    expect(from("VUOKRA")).toMatchObject({ unnamed: true, message: "VUOKRA" });
+    expect([named("VUOKRA").message, named("VUOKRA 12").message]).toEqual([undefined, "VUOKRA 12"]);
+    for (const p of [named("VUOKRA"), named("VUOKRA 12")]) expect(p).not.toHaveProperty("unnamed");
   });
   test("a message of tens of lines is kept in a sensible length", () => {
     const { message } = read(payment({ remittance_information: Array.from({ length: 60 }, (_, i) => `Rivi numero ${i}`) })).booked[0]!;

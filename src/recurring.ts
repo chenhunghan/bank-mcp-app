@@ -54,14 +54,12 @@ function rhythmOf(payments: Payment[]): Rhythm | undefined {
   return regular >= gaps.length * 0.75 ? found : undefined;
 }
 
-/** Whether `who` was taken from the message, since the bank gave no name */
-const unnamed = (p: Payment): boolean => p.message?.includes(p.who.replace(/…$/, "")) ?? false;
-
 /**
  * The payments of each payee together, in the order they came. Without a name,
  * "VUOKRA TAMMIKUU" and "VUOKRA HELMIKUU" are known to be one payee by the
  * account they went to, but only when it's paid regularly: other accounts
- * collect the payments of many shops.
+ * collect the payments of many shops. One that the bank names belongs to them
+ * only when it's the same account and the same name.
  */
 export function byPayee<T extends Payment>(payments: T[]): { who: string; payments: T[] }[] {
   const group = (list: T[], keyOf: (p: T) => string | undefined): Map<string, T[]> => {
@@ -72,9 +70,10 @@ export function byPayee<T extends Payment>(payments: T[]): { who: string; paymen
     }
     return groups;
   };
-  const accounts = group(payments, (p) => (unnamed(p) ? p.other : undefined));
-  const regular = new Set([...accounts].flatMap(([account, list]) => (list.length > 2 && rhythmOf(list) ? account : [])));
-  return [...group(payments, (p) => `${unnamed(p) && regular.has(p.other ?? "") ? p.other : payeeOf(p.who)} ${p.currency}`).values()].map((list) => ({ who: nameOf(list), payments: list }));
+  const accounts = group(payments, (p) => (p.unnamed ? p.other : undefined));
+  const regular = new Map([...accounts].flatMap(([account, list]) => (list.length > 2 && rhythmOf(list) ? [[account, new Set(list.map((p) => payeeOf(p.who)))] as const] : [])));
+  const keyOf = (p: T): string => (p.other && regular.get(p.other)?.has(payeeOf(p.who)) ? p.other : payeeOf(p.who));
+  return [...group(payments, (p) => `${keyOf(p)} ${p.currency}`).values()].map((list) => ({ who: nameOf(list), payments: list }));
 }
 /** The words that all of them have: "VUOKRA". If none, the newest one's */
 function nameOf(payments: Payment[]): string {

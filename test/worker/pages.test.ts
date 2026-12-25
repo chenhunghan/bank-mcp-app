@@ -287,6 +287,22 @@ describe("the PIN", () => {
     expect(heading(await (await at.get("/settings")).text())).toBe("Enter your PIN");
   });
 
+  test("nor does a page that was on its way when they were closed open them again", async () => {
+    const at = await server();
+    await at.registers();
+    const go = at.bank.hold(/^\/application$/);
+    const asked = at.bank.asks(/^\/application$/).length;
+    const page = at.send("/bank", { action: "look" });
+    await until("Enable Banking to be asked", () => at.bank.asks(/^\/application$/).length > asked);
+    // In another browser
+    const post = (form: Record<string, string>, cookie = "") => fetch(`${at.origin}/settings`, { method: "POST", redirect: "manual", headers: { Origin: at.origin, Cookie: cookie, "Accept-Language": "en" }, body: new URLSearchParams(form) });
+    const cookie = (await post({ pin: PIN, to: "/settings" })).headers.getSetCookie()[0]!.split(";")[0]!;
+    expect(heading(await (await post({ action: "close" }, cookie)).text())).toBe(WORDS.en.settingsClosed);
+    go();
+    await page;
+    expect(heading(await (await at.get("/settings")).text())).toBe("Enter your PIN");
+  });
+
   test("leads only to a page of this server", async () => {
     const at = await server();
     for (const to of ["https://evil.example/", "//evil.example/bank", "/bank/../x", "/bank\\@evil.example", "/settings\r\nX: 1", "/authorize", "/bank/back/x"]) {

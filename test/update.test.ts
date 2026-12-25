@@ -75,3 +75,17 @@ test("the person had registered anew in the middle: what had come is saved", asy
   w.bank.accounts[0]!.linked = true;
   await renew(w);
 });
+
+test("one that couldn't be read is still said to be missing, until a renewal brings it", async () => {
+  const w = world("unreadable");
+  const unread = () => w.at.store.accounts().reduce((sum, a) => sum + a.unread.length, 0);
+  await w.rest();
+  expect(unread()).toBe(1);
+  w.clock += 4 * 60 * MINUTE;
+  await w.ask();
+  await w.rest();
+  expect(unread()).toBe(1);
+  expect(names(w, "ARKI")).toHaveLength(12);
+  await renew(w);
+  expect(unread()).toBe(0);
+});

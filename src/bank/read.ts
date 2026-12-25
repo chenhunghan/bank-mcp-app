@@ -149,8 +149,8 @@ export interface PageOfPayments {
   booked: Payment[];
   /** Pending, on hold, or scheduled */
   waiting: Payment[];
-  /** How many couldn't be read */
-  unread: number;
+  /** The days of those that couldn't be read. "" when that can't be read either */
+  unread: string[];
   /** Where the next page begins */
   key: string | undefined;
 }
@@ -161,11 +161,11 @@ const NEVER = new Set(["CNCL", "RJCT"]);
 export function readPayments(answer: Json): PageOfPayments {
   const list = answer["transactions"];
   if (!Array.isArray(list)) throw new Unexpected("no list of payments");
-  const page: PageOfPayments = { booked: [], waiting: [], unread: 0, key: textOf(answer["continuation_key"]) };
+  const page: PageOfPayments = { booked: [], waiting: [], unread: [], key: textOf(answer["continuation_key"]) };
   for (const t of list) {
     if (isObject(t) && NEVER.has(String(t["status"]))) continue;
     const payment = isObject(t) ? readPayment(t) : undefined;
-    if (!payment) page.unread++;
+    if (!payment) page.unread.push(isObject(t) ? dayOfUnread(t) : "");
     else (payment.status ? page.waiting : page.booked).push(payment);
   }
   return page;
@@ -177,9 +177,13 @@ function payeeIn(lines: string[]): string | undefined {
   return texts.find((l) => !saysNoPayee(l)) ?? texts[0];
 }
 
+const daysOf = (t: Json): (string | undefined)[] => [t["booking_date"], t["transaction_date"], t["value_date"]].map((d) => (isDay(d) ? d : undefined));
+/** One that isn't booked comes again each time, so it's as good as from the last day there is */
+const dayOfUnread = (t: Json): string => (t["status"] === "BOOK" ? (daysOf(t).find((d) => d) ?? "") : "9999");
+
 function readPayment(t: Json): Payment | undefined {
   const found = amountIn(t["transaction_amount"]);
-  const days = [t["booking_date"], t["transaction_date"], t["value_date"]].map((d) => (isDay(d) ? d : undefined));
+  const days = daysOf(t);
   const booked = t["status"] === "BOOK";
   const day = days[0] ?? (booked ? (days[1] ?? days[2]) : (days[2] ?? days[1]));
   const sign = t["credit_debit_indicator"];

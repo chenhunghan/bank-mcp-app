@@ -248,7 +248,7 @@ export function freshness(banks: Bank[], accounts: Account[], now: number, o: { 
     if (b.session && b.until - now < 14 * 86_400_000) notes.push(`${b.name}'s consent ends on ${dayOf(b.until)}. The person can renew it with bank_connect.`);
   }
   if (o.fetching) notes.push("Payments are still being fetched, so this isn't complete. Ask again in a minute.");
-  const unread = accounts.reduce((sum, a) => sum + (a.current ? a.unread : 0), 0);
+  const unread = accounts.reduce((sum, a) => sum + (a.current ? a.unread.length : 0), 0);
   if (unread) notes.push(`${count(unread, "payment")} couldn't be read and ${unread === 1 ? "is" : "are"} left out.`);
   return notes;
 }

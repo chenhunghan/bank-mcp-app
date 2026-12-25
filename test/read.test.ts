@@ -72,10 +72,10 @@ describe("payments", () => {
     const { booked, waiting, unread } = read(payment(), payment({ status: "PDNG", booking_date: null }), payment({ status: "SCHD", booking_date: null, value_date: "2027-01-02" }), payment({ status: "NEWS" }), payment({ status: "CNCL" }), payment({ status: "RJCT" }), payment({ status: undefined }));
     expect(booked).toHaveLength(1);
     expect(waiting.map((p) => [p.status, p.day])).toEqual([["PDNG", ""], ["SCHD", "2027-01-02"], ["NEWS", "2026-12-20"], ["OTHR", "2026-12-20"]]);
-    expect(unread).toBe(0);
+    expect(unread).toEqual([]);
   });
   test("counts those it can't read, and never guesses whether money went in or out", () => {
-    expect(read(payment({ credit_debit_indicator: null }), payment({ transaction_amount: { currency: "EUR", amount: "x" } }), payment({ booking_date: null }), "text", null)).toMatchObject({ booked: [], unread: 5 });
+    expect(read(payment({ credit_debit_indicator: null }), payment({ transaction_amount: { currency: "EUR", amount: "x" } }), payment({ booking_date: null }), "text", null)).toMatchObject({ booked: [], unread: ["2026-12-20", "2026-12-20", "", "", ""] });
   });
   test("a missing list is an error, not an empty one", () => {
     expect(() => readPayments({})).toThrow("no list of payments");
@@ -83,7 +83,7 @@ describe("payments", () => {
     expect(() => readBalances({ balances: [{ balance_amount: {} }] })).toThrow("balances without an amount");
     expect(() => readBanks({ message: "OK" })).toThrow("no list of banks");
     expect(() => readSession({ session_id: "x" })).toThrow("a consent without its accounts");
-    expect(readPayments({ transactions: [], continuation_key: null })).toEqual({ booked: [], waiting: [], unread: 0, key: undefined });
+    expect(readPayments({ transactions: [], continuation_key: null })).toEqual({ booked: [], waiting: [], unread: [], key: undefined });
   });
 });
 

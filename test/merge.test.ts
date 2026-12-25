@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Payment } from "../src/bank/read.js";
-import { cover, merge } from "../src/merge.js";
+import { cover, merge, stillUnread } from "../src/merge.js";
 
 const p = (day: string, amount = -1000, more: Partial<Payment> = {}): Payment => ({ day, amount, currency: "EUR", who: "KAUPPA", ...more });
 const today = "2026-12-23";
@@ -69,6 +69,23 @@ describe("putting new payments beside the saved ones", () => {
   test("history begins where the bank's does", () => {
     expect(merge([], [], { booked: [p("2025-02-03"), p("2026-12-20")], from: undefined, today, complete: true }).covered).toEqual([{ from: "2025-02-03", to: today }]);
   });
+});
+
+test("one that couldn't be read is missing until its day comes again", () => {
+  const [old, new_] = ["2026-03-01", "2026-12-18"];
+  const last = { booked: [p("2026-12-20")], from: "2026-12-10", complete: true };
+  const whole = { booked: [p("2025-02-03"), p("2026-12-20")], from: undefined, complete: true };
+  const part = { ...whole, complete: false };
+  expect(stillUnread([old, new_], [], last)).toEqual([old]);
+  expect(stillUnread([old], [new_], last)).toEqual([old, new_]);
+  expect(stillUnread([old, ""], [], whole)).toEqual([]);
+  expect(stillUnread(["2025-01-01", ""], [""], whole)).toEqual(["2025-01-01", ""]);
+  // The same ones come again in a part of an answer, and those without a day can't be told apart
+  expect(stillUnread([old, new_, ""], [new_, "", ""], part)).toEqual([old, new_, "", ""]);
+  expect(stillUnread(["", ""], [""], last)).toEqual(["", ""]);
+  // One on its way comes each time
+  expect(stillUnread(["9999"], ["9999"], last)).toEqual(["9999"]);
+  expect(stillUnread(["9999"], [], last)).toEqual([]);
 });
 
 test("periods join when they touch, and only then", () => {

@@ -1,8 +1,9 @@
 /** When the bank is asked, and what's done with its answers and its refusals. */
 import { describe, expect, test } from "vitest";
-import { missing } from "../src/reports.js";
+import { freshness, missing } from "../src/reports.js";
 import { LIMITS } from "../src/sync.js";
 import { addDays, dayOf } from "../src/units.js";
+import type { FakeBank } from "./emulator/bank.js";
 import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
 
 const READS = /^\/accounts\//;
@@ -159,6 +160,33 @@ describe("a long history that doesn't come whole", () => {
     await all.sync.ready();
     expect(says(all)[0]).toContain("the bank gave none before");
   });
+});
+
+test("payments that can't be read are said to be missing until they can, also when the rest of a history doesn't come", async () => {
+  const unreadable = (b: FakeBank) => b.accounts[0]!.payments.filter((p) => !p.status && p.day < addDays(dayOf(Date.now()), -60) && p.day > addDays(dayOf(Date.now()), -70));
+  let amounts: string[] = [];
+  let asked = 0;
+  const { bank, store, sync, connect, pass, now } = await connected({
+    before: (b) => {
+      amounts = unreadable(b).map((p) => p.amount);
+      for (const p of unreadable(b)) p.amount = "?";
+      b.instead = (h) => (PAYMENTS.test(h.path) && ++asked > 3 ? { status: 500, body: '{"error":"ASPSP_ERROR"}' } : undefined);
+    },
+  });
+  const says = () => freshness(store.banks(), store.accounts(), now(), { fetching: false, refused: false, knowsVisitor: true }).filter((t) => t.includes("couldn't be read and"));
+  const told = [`${amounts.length} payments couldn't be read and are left out.`];
+  expect(amounts.length).toBeGreaterThan(1);
+  expect(says()).toEqual(told);
+  bank.instead = () => undefined;
+  // All months, then all of it, then the last days only
+  for (const again of [() => sync.ready(), connect, () => sync.ready()]) {
+    pass(4);
+    await again();
+    expect(says()).toEqual(told);
+  }
+  unreadable(bank).forEach((p, i) => (p.amount = amounts[i]!));
+  await connect();
+  expect(says()).toEqual([]);
 });
 
 describe("while a long history is on its way", () => {

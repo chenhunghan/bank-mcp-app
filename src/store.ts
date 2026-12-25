@@ -8,7 +8,7 @@ import type { Why } from "./bank/client.js";
 import type { Balance, PageOfPayments, Payment } from "./bank/read.js";
 import type { Database, Row } from "./database.js";
 import type { Keys } from "./keys.js";
-import { merge, union } from "./merge.js";
+import { merge, stillUnread, union } from "./merge.js";
 import { dayOf } from "./units.js";
 
 /** A bank that the person gave a consent for */
@@ -54,8 +54,8 @@ export interface Account {
   covered: Period[];
   /** The long history, which comes only right after a consent, isn't all here */
   cutOff?: true;
-  /** How many payments of the last fetch couldn't be read */
-  unread: number;
+  /** The days of payments that couldn't be read, so that they aren't here. "" when that can't be read either */
+  unread: string[];
   /** When it was fetched without the person being there, in the last 24 hours */
   asked: number[];
   /** Why the last fetch failed */
@@ -107,6 +107,8 @@ interface Notes {
   round: string;
 }
 
+/** Up to 0.2.0 it was only how many there are */
+const unreadOf = ({ unread }: { unread: string[] | number }): string[] => (Array.isArray(unread) ? unread : Array<string>(Number(unread) || 0).fill(""));
 const month = (day: string): string => day.slice(0, 7);
 
 export class Store {
@@ -176,7 +178,7 @@ export class Store {
   private next = (table: "banks" | "accounts"): number => Number(this.db.all(`SELECT coalesce(max(n), 0) + 1 AS n FROM ${table}`)[0]?.["n"]);
 
   banks = (): Bank[] => this.list("banks");
-  accounts = (): Account[] => this.list("accounts");
+  accounts = (): Account[] => this.list<Account>("accounts").map((a) => ({ ...a, unread: unreadOf(a) }));
   account = (n: number): Account | undefined => this.accounts().find((a) => a.n === n);
 
   /** Changes what's there now, and nothing when it's gone. */
@@ -211,7 +213,7 @@ export class Store {
       for (const a of known) this.save("accounts", { ...a, current: false });
       for (const f of found) {
         const before = known.find((a) => a.hash === f.hash);
-        const fresh: Omit<Account, keyof typeof f | "current"> = { n: this.next("accounts"), bank: n, balances: [], waiting: [], covered: [], cutOff: true, unread: 0, asked: [] };
+        const fresh: Omit<Account, keyof typeof f | "current"> = { n: this.next("accounts"), bank: n, balances: [], waiting: [], covered: [], cutOff: true, unread: [], asked: [] };
         const { failed: _, ...rest } = before ?? { ...fresh, failed: undefined };
         this.save("accounts", { ...rest, ...f, current: true });
       }
@@ -273,8 +275,9 @@ export class Store {
       this.db.run("DELETE FROM pages WHERE account = ?", account);
       const now = this.account(account);
       if (!now) return true;
-      const came = { booked: pages.flatMap((p) => p.booked), waiting: pages.flatMap((p) => p.waiting), unread: pages.reduce((sum, p) => sum + p.unread, 0) };
-      const { payments, covered, fine } = merge(this.payments(account), now.covered, { booked: came.booked, from, today: dayOf(at), complete });
+      const came = { booked: pages.flatMap((p) => p.booked), waiting: pages.flatMap((p) => p.waiting), unread: pages.flatMap(unreadOf) };
+      const fetched = { booked: came.booked, from, today: dayOf(at), complete };
+      const { payments, covered, fine } = merge(this.payments(account), now.covered, fetched);
       this.savePayments(account, payments);
       this.changeAccount(account, (a) => {
         if (complete && fine) {
@@ -283,10 +286,10 @@ export class Store {
           else if (!a.covered.length && came.booked.length) a.cutOff = true;
         }
         a.covered = covered;
+        if (fine) a.unread = stillUnread(a.unread, came.unread, fetched);
         if (!complete) a.waiting = union(a.waiting, came.waiting);
         if (!complete || !fine) return;
         a.waiting = came.waiting;
-        a.unread = came.unread;
         a.paymentsAt = at;
       });
       if (came.waiting.some((p) => p.status === "SCHD")) this.changeBank(now.bank, (b) => void (b.scheduled = true));

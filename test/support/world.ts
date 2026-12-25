@@ -188,8 +188,9 @@ export class World {
   }
   /** Until nothing is on its way any more */
   async rest(): Promise<void> {
-    for (let i = 0; this.doing.size || this.at.store.note("job"); i++) {
-      if (i > 5000) throw new Error("It never ends");
+    // By the clock: reading a key takes real time, and more of it on a busy computer
+    for (const end = Date.now() + 20_000; this.doing.size || this.at.store.note("job"); ) {
+      if (Date.now() > end) throw new Error("It never ends");
       void this.at.sync.run();
       await new Promise((turn) => setImmediate(turn));
     }

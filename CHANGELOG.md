@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.3.0](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.2.0...bank-mcp-app-v0.3.0) (2026-12-25)
+
+
+### Features
+
+* assistants may look at your accounts on their own and in routines you set up, and are told to bring up what matters ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+
+
+### Bug Fixes
+
+* “Disconnect” on a page that was open for long never ends another bank ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* a bank that's disconnected stays away, also while its renewal is finishing ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* a history whose last page came too late isn't taken for whole ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* accounts in two currencies under one number are both there, and never mixed up ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* before anything has been fetched, the answer doesn't say that nothing is on the way ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* closing the settings closes them in every browser ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* deleting everything also ends earlier permissions that weren't confirmed before, or says that it couldn't ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* don't say that your key isn't accepted any more when only a firewall said no ([19077a5](https://github.com/chenhunghan/bank-mcp-app/commit/19077a5fcdf52b4d16284a9ce7565263546b6798))
+* keep working when a page is closed while the server starts ([19077a5](https://github.com/chenhunghan/bank-mcp-app/commit/19077a5fcdf52b4d16284a9ce7565263546b6798))
+* of two payments with the same day and amount, the right one is kept ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* old payments that have come are kept, whatever happens before the rest has ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* on your computer, the page and other assistants needn't wait for a whole history ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* payments that couldn't be read are said to be missing until they can ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* rent and subscriptions aren't said to have ended when nobody has looked since ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* the answers say when a bank's long history didn't come whole ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* the page says when Enable Banking didn't confirm that a permission has ended ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* two assistants on one computer never bring back a bank that was just disconnected ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+* what subscriptions cost in a month says those in other currencies too ([60ce91e](https://github.com/chenhunghan/bank-mcp-app/commit/60ce91e3430415399375c2ef5852372680c1da2f))
+
 ## [0.2.0](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.1.1...bank-mcp-app-v0.2.0) (2026-12-23)
 
 

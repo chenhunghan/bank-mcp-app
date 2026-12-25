@@ -1,8 +1,9 @@
 /**
  * Decides when a bank is asked, and fetches. Only when the person gave a
- * consent, pressed a button, or asked their assistant something: never on a
- * schedule. Without the person there, a bank may answer only four times a day,
- * so what was fetched is used for some hours, and every answer says how old it is.
+ * consent or pressed a button, or their assistant asks something, also in a
+ * routine: nothing here has a schedule. Without the person there, a bank may
+ * answer only four times a day, so what was fetched is used for some hours,
+ * and every answer says how old it is.
  */
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";

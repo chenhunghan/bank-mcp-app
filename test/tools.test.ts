@@ -2,7 +2,9 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, test } from "vitest";
 import { createServer, MOST_CHARACTERS, type WayIn } from "../src/server.js";
 import { UNSEEN } from "../src/reports.js";
+import { LIMITS } from "../src/sync.js";
 import { addDays, addMonths, dayOf, money } from "../src/units.js";
+import { museGuide } from "../src/worker/muse.js";
 import { SALARY_ACCOUNT, SAVINGS_ACCOUNT } from "./emulator/payments.js";
 import { call, connected, later, parts } from "./support/setup.js";
 
@@ -254,6 +256,22 @@ describe("the tools", () => {
     const next = /next about ([\d-]+)/.exec(answer)?.[1] ?? "";
     expect(next >= dayOf(now())).toBe(true);
     expect(await tell("bank_upcoming")).toContain(`about ${next}: “KOTIPESÄ ASUNNOT OY”`);
+  });
+
+  test("assistants are told to be proactive, how often is enough, and what's never known", async () => {
+    const { client } = await ready();
+    const instructions = client.getInstructions() ?? "";
+    for (const text of [instructions, museGuide("https://bank.example")]) {
+      expect(text).toMatch(/be proactive/i);
+      expect(text).toMatch(/on your own initiative, without asking first/);
+      expect(text).toMatch(/offer (?:the user )?a routine/i);
+      expect(text).not.toMatch(/never (?:on a schedule|in a routine)|only when the (?:user|person) (?:has )?(?:just )?ask/i);
+      // The numbers are those that the program goes by
+      expect(text).toContain(`${LIMITS.freshMs / 3_600_000} hours`);
+      expect(text).toContain(`${LIMITS.perDay} times in 24 hours`);
+      expect(text).toContain("Never say that something is unpaid or that nothing is due");
+    }
+    expect(/^Be proactive.*$/m.exec(instructions)![0].split(" ").length).toBeLessThanOrEqual(60);
   });
 
   test("a fault isn't shown with its own words, which could hold somebody's data", async () => {

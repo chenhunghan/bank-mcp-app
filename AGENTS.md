@@ -6,8 +6,8 @@ An MCP server that reads a person's own bank accounts in Finland through Enable 
 
 - Contact Enable Banking's API, its control panel or a bank, register an application, or ask anyone for a key, code, address or id. Only a person does that, for their own accounts. Public documentation and repositories are fine to read.
 - Add anything that pays, or prepares a payment, or asks for permission to.
-- Fetch on a schedule. Only a consent, a button or a person's question starts a fetch. An alarm may only go on with one that was cut short.
-- Say that the person is there (`Psu-` headers) unless they're at one of our pages, and never make up an address or a browser. `docs/enable-banking.md` says why an assistant's question doesn't count.
+- Give the server a schedule, a keep-alive or other work of its own. Only a consent, a button or an assistant's call starts a fetch. A call from a routine that the person has set up is the person's use too. An alarm may only go on with a fetch that was cut short.
+- Say that the person is there (`Psu-` headers) unless they're at one of our pages, and never make up an address or a browser. `docs/enable-banking.md` says why an assistant's question doesn't count, and a routine's even less.
 - Put a real payment, name, number, key or id in code, tests, issues, commit messages or logs, or anything about what somebody's account showed besides how the bank's answers are built. Everything in `test/emulator` is invented. The status texts don't tell what that account lacked either: write "whatever that account didn't have".
 - Give an assistant a tool that disconnects, deletes, or changes anything. That's done on our own pages, behind the PIN.
 - Say that something is unpaid, or that nothing is due. Say what was found, and that e-invoices waiting for approval can't be seen.

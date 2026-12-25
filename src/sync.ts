@@ -176,6 +176,7 @@ export class Sync {
       if (runs && asked >= runs.most) return runs.again(1000);
       const wait = await this.place.alone(() => this.step());
       if (wait) await delay(this.options.retryMs ?? wait);
+      else if (this.store.note("job")) await this.place.turn?.();
     }
   }
 

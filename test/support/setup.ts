@@ -55,7 +55,7 @@ export async function parts(o: { place?: Partial<Place>; folder?: string; bank?:
   const clock = { ms: Date.now() };
   const now = () => clock.ms;
   bank.now = now;
-  const place = { ...thisComputer(folder), ...o.place };
+  const place = { ...thisComputer(folder), turn: async () => undefined, ...o.place };
   const api = new EnableBanking(place.send);
   const sync = new Sync(store, api, place, { now, retryMs: 1 });
   const setup = new Setup(store, api, sync, place, now);

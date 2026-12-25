@@ -1,10 +1,12 @@
 /** When the bank is asked, and what's done with its answers and its refusals. */
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { locked, thisComputer } from "../src/files.js";
 import { freshness, missing } from "../src/reports.js";
 import { LIMITS } from "../src/sync.js";
 import { addDays, dayOf } from "../src/units.js";
 import type { FakeBank } from "./emulator/bank.js";
-import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
+import { AT_PAGE, BACK, connected, onDisk, parts, registered, temporaryFolder, UNKNOWN, until } from "./support/setup.js";
 
 const READS = /^\/accounts\//;
 const PAYMENTS = /\/transactions$/;
@@ -187,6 +189,20 @@ test("payments that can't be read are said to be missing until they can, also wh
   unreadable(bank).forEach((p, i) => (p.amount = amounts[i]!));
   await connect();
   expect(says()).toEqual([]);
+});
+
+test("on a computer, whoever else wants something from the bank gets a turn between two pages", async () => {
+  const folder = temporaryFolder();
+  // With two seconds of patience in place of a minute
+  const { bank, setup, store, sync } = await registered({ folder, place: { alone: (run) => locked(join(folder, "bank.lock"), run, 2000), turn: thisComputer(folder).turn! } });
+  bank.instead = async (h) => (PAYMENTS.test(h.path) ? void (await new Promise((r) => setTimeout(r, 300))) : undefined);
+  await setup.start("Danske Bank", "en", UNKNOWN);
+  await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, UNKNOWN);
+  await until("two pages", () => (store.note("job")?.items[0]?.pages ?? 0) >= 2);
+  expect(await setup.start("OP", "en", UNKNOWN)).toBe(true);
+  expect(store.note("job")).toBeDefined();
+  sync.stop();
+  await sync.going();
 });
 
 describe("while a long history is on its way", () => {

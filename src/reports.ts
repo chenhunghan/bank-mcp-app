@@ -254,6 +254,10 @@ export function freshness(banks: Bank[], accounts: Account[], now: number, o: { 
   return notes;
 }
 
+/** The days of which it can be said that no other payment came. One that couldn't be read could be any payment of its day, and without a day of any. */
+export const knownDays = (a: Account): Period[] =>
+  a.unread.includes("") ? [] : a.unread.reduce((days, day) => days.flatMap((d) => (day < d.from || day > d.to ? [d] : [{ from: d.from, to: addDays(day, -1) }, { from: addDays(day, 1), to: d.to }].filter((d) => d.from <= d.to))), a.covered);
+
 /** Days of the period whose payments aren't here */
 export function missing(accounts: Account[], from: string | undefined, to: string, several: boolean): string[] {
   return accounts.flatMap((a) => {

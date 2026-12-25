@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Payment } from "../src/bank/read.js";
-import { between, freshness, type Line, line, missing } from "../src/reports.js";
+import { recurring } from "../src/recurring.js";
+import { between, freshness, knownDays, type Line, line, missing } from "../src/reports.js";
 import type { Account, Bank } from "../src/store.js";
 
 const [MINE, SAVINGS, THIRD] = ["FI2112345600000785", "FI1410093000123458", "FI7944052020036082"];
@@ -58,6 +59,16 @@ describe("payments that couldn't be read", () => {
     const says = (a: Account) => freshness([bank], [a], Date.now(), { fetching: false, refused: false, knowsVisitor: true });
     expect(says(account({ current: false, unread: ["2026-03-01"] }))).toContain("1 payment couldn't be read and is left out.");
     expect(says(account({ current: false })).join(" ")).not.toContain("left out");
+  });
+  test("could be the ones that seem not to have come, so nothing is said to have ended", () => {
+    const rent = ["2026-06-10", "2026-07-10", "2026-08-10"].map((day) => p({ day, amount: -890_000, who: "VUOKRA" }));
+    const seen = (...unread: string[]) => recurring(rent, "2026-12-20", () => knownDays(account({ unread }))).map((r) => [r.ended, r.next])[0];
+    expect(seen()).toEqual([true, "2026-09-10"]);
+    expect(seen("2026-09-10", "2026-10-10", "2026-11-10", "2026-12-10")).toEqual([false, "2027-01-10"]);
+    expect(seen("")).toEqual([false, "2027-01-10"]);
+    // From before the last one, or still on its way
+    expect(seen("2026-07-01", "9999")).toEqual([true, "2026-09-10"]);
+    expect(knownDays(account({ unread: ["2026-02-01", "2026-03-05", "2026-12-20"] }))).toEqual([{ from: "2026-02-02", to: "2026-03-04" }, { from: "2026-03-06", to: "2026-12-19" }]);
   });
   test("from before the first one here: it isn't said that the bank gave none", () => {
     const says = (...unread: string[]) => missing([account({ unread })], undefined, "2026-12-20", false);

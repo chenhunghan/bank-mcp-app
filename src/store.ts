@@ -109,6 +109,8 @@ interface Notes {
   round: string;
   /** Consents that Enable Banking hasn't said to have ended. Written before it's asked, as everything may be deleted meanwhile */
   unended: string[];
+  /** Tries whose code was sent, and whose consent isn't known yet, or never will be: no answer came, or the program stopped */
+  trying: string[];
 }
 
 /** Up to 0.2.0 it was only how many there are */

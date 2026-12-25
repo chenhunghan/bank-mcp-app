@@ -175,12 +175,19 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   const gone = await see(send({ action: "delete" }), w.deleted);
   expect(gone).toContain(`https://enablebanking.com/cp/applications/${good.id}/remove`);
   expect(gone).toContain(which);
-  expect(gone).toContain(w.alsoThereMore(true, good.id));
+  // One of the tries above got no answer, so the bank may have given one that nobody here knows of
+  expect(gone).toContain(w.notEnded);
+  expect(gone).toContain(w.alsoThereMore(false, good.id));
   // A page that was still open has nothing left to look at
   await see(form({ action: "look" }), w.mayThey, { words: 45 });
   await see(get(""), w.mayThey, { words: 45 });
 
-  // Then it doesn't say that the permissions are gone
+  // It says that the permissions are gone only when that was confirmed
+  await form(fileForm(good));
+  await again();
+  const sure = await see(send({ action: "delete" }), w.deleted);
+  expect(sure).toContain(w.alsoThereMore(true, good.id));
+  expect(sure).not.toContain(w.notEnded);
   await form(fileForm(good));
   await again();
   bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);

@@ -78,7 +78,7 @@ export class Setup {
   /** Enable Banking doesn't take the application any more: makes room for a new one. What's saved stays. */
   restart(): void {
     this.store.whole(() => {
-      this.unended((ids) => [...ids, ...this.sessions()]);
+      for (const session of this.sessions()) this.mark("unended", session, true);
       for (const b of this.store.banks()) this.store.changeBank(b.n, (bank) => void delete bank.session);
       this.store.setNote("app", undefined);
       this.store.setNote("refused", undefined);
@@ -179,11 +179,18 @@ export class Setup {
   private async trade(open: Open, code: string, visitor: Visitor): Promise<Ended> {
     try {
       const app = this.known();
+      this.mark("trying", open.state, true);
       const { session, wanted, saved } = await this.place.alone(async () => {
         const session = readSession(await this.bank.session(app, code, presenceOf(visitor, open.needs)));
         // Everything was deleted, or another one was started, or another key was given, while the bank answered
         const wanted = this.store.note("open")?.state === open.state && sameApp(this.store.note("app"), app);
-        return { session, wanted, saved: wanted && session.accounts.length ? this.save(open, session, visitor) : undefined };
+        const saved = this.store.whole(() => {
+          this.mark("trying", open.state, false);
+          if (wanted && session.accounts.length) return this.save(open, session, visitor);
+          this.mark("unended", session.id, true);
+          return undefined;
+        });
+        return { session, wanted, saved };
       });
       if (!saved) {
         await this.end(app, session.id);
@@ -194,6 +201,8 @@ export class Setup {
       void this.sync.run().catch(() => undefined);
       return "done";
     } catch (err) {
+      // Without a clear no, the bank may have given one that never got here
+      if (err instanceof Refused && err.why !== "silent" && err.why !== "bank") this.mark("trying", open.state, false);
       // Sending the code again could only fail: the person starts again
       return err instanceof Refused && err.why === "unlinked" ? "none" : err instanceof Refused && err.why === "silent" ? "silent" : "failed";
     }
@@ -204,7 +213,7 @@ export class Setup {
     return this.store.whole(() => {
       const { n, before } = this.store.connected({ name: open.bank, session: session.id, until: session.until ?? open.ends, needs: open.needs }, session.accounts);
       // Before anyone else can delete everything, who then has to know of it
-      if (before) this.noteUnended(before);
+      if (before) this.mark("unended", before, true);
       this.sync.first(n, visitor);
       return { before };
     });
@@ -222,34 +231,34 @@ export class Setup {
 
   /** True when Enable Banking says that the consent has ended. It's asked once. */
   private async end(app: Known, session: string): Promise<boolean> {
-    this.noteUnended(session);
+    this.mark("unended", session, true);
     const ended = await this.place.alone(() => this.bank.end(app, session)).then(() => true, (err: unknown) => err instanceof Refused && err.why === "ended");
-    if (ended) this.unended((ids) => ids.filter((id) => id !== session));
+    if (ended) this.mark("unended", session, false);
     return ended;
   }
-  private noteUnended = (session: string): void => this.unended((ids) => [...ids.filter((id) => id !== session), session]);
   /** Which consents may go on at Enable Banking though nothing here uses them. Nothing is noted once everything is deleted. */
-  private unended(change: (ids: string[]) => string[]): void {
+  private mark(what: "unended" | "trying", id: string, on: boolean): void {
     this.store.whole(() => {
       if (!this.store.note("app")) return;
-      const ids = change(this.store.note("unended") ?? []);
-      this.store.setNote("unended", ids.length ? ids : undefined);
+      const ids = [...(this.store.note(what) ?? []).filter((other) => other !== id), ...(on ? [id] : [])];
+      this.store.setNote(what, ids.length ? ids : undefined);
     });
   }
   private sessions = (): string[] => this.store.banks().flatMap((b) => b.session ?? []);
   /** Ends a bank's consent, and forgets everything from it: that at once, whatever Enable Banking says. */
   async disconnect(n: number): Promise<boolean> {
     const session = this.store.banks().find((b) => b.n === n)?.session;
-    if (session) this.noteUnended(session);
+    if (session) this.mark("unended", session, true);
     this.store.forgetBank(n);
     return !session || this.end(this.known(), session);
   }
-  /** Ends every consent, and deletes everything, the key too. Also those that weren't confirmed before: they're asked for once more. */
+  /** Ends every consent, and deletes everything, the key too. Also those that weren't confirmed before: they're asked for once more. False when it isn't certain that all have ended. */
   async deleteAll(): Promise<boolean> {
     const sessions = new Set([...(this.store.note("unended") ?? []), ...this.sessions()]);
     const app = this.registered() === "yes" ? this.known() : undefined;
+    // One that's just coming can't be ended yet, and only its own try will know of it
+    let fine = !this.store.note("trying");
     this.store.forgetAll();
-    let fine = true;
     for (const session of sessions) if (!app || !(await this.end(app, session))) fine = false;
     return fine;
   }

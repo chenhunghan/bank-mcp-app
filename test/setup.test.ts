@@ -457,6 +457,43 @@ describe("what's kept", () => {
     expect(store.note("unended")).toBeUndefined();
   });
 
+  test("deleting everything while the bank is still giving a consent doesn't say that all have ended, also in another process", async () => {
+    const { bank, setup, store, folder } = await registered();
+    await setup.start("Danske Bank", "en", UNKNOWN);
+    const allowed = back(bank.allowAt(setup.waiting()!.url));
+    let go = () => {};
+    const open = new Promise<void>((done) => (go = done));
+    bank.instead = async (h) => {
+      if (h.method === "DELETE") return "hang up";
+      if (h.path === "/sessions") await open;
+      return undefined;
+    };
+    const finishing = setup.finish(allowed, UNKNOWN);
+    await until("the bank to be asked", () => bank.asks(/^\/sessions$/, "POST").length === 1);
+    expect(await (await parts({ folder, bank })).setup.deleteAll()).toBe(false);
+    go();
+    expect(await finishing).toBe("failed");
+    expect([...bank.sessions.values()].map((s) => s.ended)).toEqual([undefined]);
+    expect([store.note("trying"), store.note("unended")]).toEqual([undefined, undefined]);
+  });
+
+  test("deleting everything goes by how each try ended", async () => {
+    const { bank, setup, store, connect } = await connected();
+    bank.instead = (h) => (h.path === "/sessions" ? { status: 400, body: `{"error":"EXPIRED_AUTHORIZATION_CODE"}` } : undefined);
+    expect(await connect()).toBe("failed");
+    bank.instead = () => undefined;
+    expect(await connect()).toBe("done");
+    expect(store.note("trying")).toBeUndefined();
+    expect(await setup.deleteAll()).toBe(true);
+    // No answer isn't a no: the bank may have given one
+    const lost = await connected();
+    lost.bank.instead = (h) => (h.path === "/sessions" ? "hang up" : undefined);
+    expect(await lost.connect()).toBe("silent");
+    lost.bank.instead = () => undefined;
+    expect(await lost.connect()).toBe("done");
+    expect(await lost.setup.deleteAll()).toBe(false);
+  });
+
   test("a bank is forgotten at once, also when Enable Banking doesn't answer", async () => {
     const { bank, store, setup } = await connected();
     bank.instead = (h) => (h.method === "DELETE" ? "hang up" : undefined);

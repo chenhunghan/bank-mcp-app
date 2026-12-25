@@ -5,7 +5,7 @@ import packageJson from "../package.json" with { type: "json" };
 import type { Payment } from "./bank/read.js";
 import type { Place } from "./place.js";
 import { recurring } from "./recurring.js";
-import { accountList, between, freshness, has, type Line, lineOf, missing, paid, paymentList, periodOf, quoted, recurringList, SIDES_DAYS, spending, unseen, upcoming } from "./reports.js";
+import { accountList, between, freshness, has, knownDays, type Line, lineOf, missing, paid, paymentList, periodOf, quoted, recurringList, SIDES_DAYS, spending, unseen, upcoming } from "./reports.js";
 import type { Account, Bank, Period, Store } from "./store.js";
 import { nobody, type Sync } from "./sync.js";
 import { Tell } from "./tell.js";
@@ -85,6 +85,7 @@ export function createServer({ store, sync, place, wayIn, now = Date.now }: Part
     const lines = all.flatMap((a) => store.payments(a.n, o.from && addDays(o.from, -SIDES_DAYS), o.to && addDays(o.to, SIDES_DAYS)).map((p) => lineOf(a, p)));
     const waiting = all.flatMap((a) => a.waiting.map((p) => lineOf(a, p)));
     const wanted = (p: Line) => accounts.some((a) => a.n === p.account);
+    const covered = new Map(all.map((a) => [a.n, knownDays(a)]));
     const booked = lines.filter((p) => wanted(p) && p.day >= (o.from ?? "") && p.day <= (o.to ?? "9999"));
     return {
       banks: store.banks().filter((b) => accounts.some((a) => a.bank === b.n)),
@@ -94,7 +95,7 @@ export function createServer({ store, sync, place, wayIn, now = Date.now }: Part
       own: between(all, [...lines, ...waiting]),
       several: all.length > 1,
       today: dayOf(now()),
-      covered: (p) => all.find((a) => a.n === p.account)?.covered ?? [],
+      covered: (p) => covered.get(p.account) ?? [],
     };
   };
   /** The answer, how old it is, and what's missing in it */

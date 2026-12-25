@@ -78,6 +78,7 @@ export class Setup {
   /** Enable Banking doesn't take the application any more: makes room for a new one. What's saved stays. */
   restart(): void {
     this.store.whole(() => {
+      this.unended((ids) => [...ids, ...this.sessions()]);
       for (const b of this.store.banks()) this.store.changeBank(b.n, (bank) => void delete bank.session);
       this.store.setNote("app", undefined);
       this.store.setNote("refused", undefined);
@@ -219,26 +220,33 @@ export class Setup {
 
   /** True when Enable Banking says that the consent has ended. It's asked once. */
   private async end(app: Known, session: string): Promise<boolean> {
-    try {
-      await this.place.alone(() => this.bank.end(app, session));
-      return true;
-    } catch (err) {
-      return err instanceof Refused && err.why === "ended";
-    }
+    this.unended((ids) => [...ids, session]);
+    const ended = await this.place.alone(() => this.bank.end(app, session)).then(() => true, (err: unknown) => err instanceof Refused && err.why === "ended");
+    if (ended) this.unended((ids) => ids.filter((id) => id !== session));
+    return ended;
   }
+  /** Which consents may go on at Enable Banking though nothing here uses them. Nothing is noted once everything is deleted. */
+  private unended(change: (ids: string[]) => string[]): void {
+    this.store.whole(() => {
+      if (!this.store.note("app")) return;
+      const ids = change(this.store.note("unended") ?? []);
+      this.store.setNote("unended", ids.length ? ids : undefined);
+    });
+  }
+  private sessions = (): string[] => this.store.banks().flatMap((b) => b.session ?? []);
   /** Ends a bank's consent, and forgets everything from it: that at once, whatever Enable Banking says. */
   async disconnect(n: number): Promise<boolean> {
     const session = this.store.banks().find((b) => b.n === n)?.session;
     this.store.forgetBank(n);
     return !session || this.end(this.known(), session);
   }
-  /** Ends every consent, and deletes everything, the key too. */
+  /** Ends every consent, and deletes everything, the key too. Also those that weren't confirmed before: they're asked for once more. */
   async deleteAll(): Promise<boolean> {
-    const sessions = this.store.banks().flatMap((b) => b.session ?? []);
-    const app = sessions.length ? this.known() : undefined;
+    const sessions = new Set([...(this.store.note("unended") ?? []), ...this.sessions()]);
+    const app = this.registered() === "yes" ? this.known() : undefined;
     this.store.forgetAll();
     let fine = true;
-    for (const session of sessions) if (app && !(await this.end(app, session))) fine = false;
+    for (const session of sessions) if (!app || !(await this.end(app, session))) fine = false;
     return fine;
   }
 }

@@ -40,7 +40,7 @@ Your registration at Enable Banking has a private key, which signs each request.
 | What | Until |
 | --- | --- |
 | The private key, and the application's id | **Delete everything** |
-| The permission's id and end | You disconnect the bank, or it ends |
+| The permission's id and end | It has ended, and Enable Banking has confirmed that. If it doesn't: **Delete everything**, which asks once more |
 | Accounts: number, name given by the bank, balances | You disconnect the bank |
 | Payments: day, amount, the other side's name and account number, message, reference, kind | You disconnect the bank |
 | When each account was last asked for | It's replaced |

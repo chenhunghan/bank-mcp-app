@@ -55,10 +55,11 @@ export function merge(saved: Payment[], covered: Period[], { booked, from, today
   return { payments, covered: cover(covered, { from: start, to: today }), fine: true };
 }
 
-/** The days of those that couldn't be read, before and now. They're missing until their days come again. One without a day is, until all of them do. */
+/** The days of those that couldn't be read, before and now. They're missing until their days come again, which may be fewer than were asked for. One without a day is, until all of them do. */
 export function stillUnread(before: string[], came: string[], { booked, from, complete }: Omit<Fetched, "today">): string[] {
-  const first = from ?? booked.reduce((min, p) => (p.day < min ? p.day : min), "9999");
-  const kept = before.filter((day) => !complete || (day < first && (day || from !== undefined)));
+  const first = booked.reduce((min, p) => (p.day < min ? p.day : min), "9999");
+  const start = from && from > first ? from : first;
+  const kept = before.filter((day) => !complete || (day < start && (day || from !== undefined)));
   return [...without(kept, came, (day) => day), ...came];
 }
 

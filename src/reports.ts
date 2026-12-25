@@ -249,7 +249,7 @@ export function freshness(banks: Bank[], accounts: Account[], now: number, o: { 
     if (b.session && b.until - now < 14 * 86_400_000) notes.push(`${b.name}'s consent ends on ${dayOf(b.until)}. The person can renew it with bank_connect.`);
   }
   if (o.fetching) notes.push("Payments are still being fetched, so this isn't complete. Ask again in a minute.");
-  const unread = accounts.reduce((sum, a) => sum + (a.current ? a.unread.length : 0), 0);
+  const unread = accounts.reduce((sum, a) => sum + a.unread.length, 0);
   if (unread) notes.push(`${count(unread, "payment")} couldn't be read and ${unread === 1 ? "is" : "are"} left out.`);
   return notes;
 }
@@ -261,7 +261,7 @@ export function missing(accounts: Account[], from: string | undefined, to: strin
     const [first] = a.covered;
     if (!first) return [`Not all payments${whose} have been fetched${a.current ? " yet" : ""}.`];
     const notes: string[] = [];
-    if (from === undefined || from < first.from) notes.push(a.cutOff ? `Payments${whose} from before ${first.from} aren't all here: the bank's long history broke off. Renewing the consent with bank_connect can bring them.` : `Payments${whose} begin on ${first.from}: the bank gave none before.`);
+    if (from === undefined || from < first.from) notes.push(a.cutOff ? `Payments${whose} from before ${first.from} aren't all here: the bank's long history broke off. Renewing the consent with bank_connect can bring them.` : `Payments${whose} begin on ${first.from}: the bank gave none before${a.unread.some((day) => day < first.from) ? " that could be read" : ""}.`);
     a.covered.slice(1).forEach((period, i) => {
       const gap = { from: addDays(a.covered[i]?.to ?? "", 1), to: addDays(period.from, -1) };
       if (gap.from <= to && gap.to >= (from ?? "")) notes.push(`Payments${whose} from ${gap.from} to ${gap.to} are missing.`);

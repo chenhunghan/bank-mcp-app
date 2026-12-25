@@ -73,7 +73,7 @@ describe("putting new payments beside the saved ones", () => {
 
 test("one that couldn't be read is missing until its day comes again", () => {
   const [old, new_] = ["2026-03-01", "2026-12-18"];
-  const last = { booked: [p("2026-12-20")], from: "2026-12-10", complete: true };
+  const last = { booked: [p("2026-12-16"), p("2026-12-20")], from: "2026-12-10", complete: true };
   const whole = { booked: [p("2025-02-03"), p("2026-12-20")], from: undefined, complete: true };
   const part = { ...whole, complete: false };
   expect(stillUnread([old, new_], [], last)).toEqual([old]);
@@ -83,6 +83,11 @@ test("one that couldn't be read is missing until its day comes again", () => {
   // The same ones come again in a part of an answer, and those without a day can't be told apart
   expect(stillUnread([old, new_, ""], [new_, "", ""], part)).toEqual([old, new_, "", ""]);
   expect(stillUnread(["", ""], [""], last)).toEqual(["", ""]);
+  // An answer that begins later than was asked for says nothing about the days before
+  expect(stillUnread(["2026-12-12"], [], { ...last, booked: [p("2026-12-15")] })).toEqual(["2026-12-12"]);
+  expect(stillUnread(["2026-12-15"], [], { ...last, booked: [p("2026-12-12")] })).toEqual([]);
+  // Nor does one that begins earlier than was asked for
+  expect(stillUnread(["2026-12-09"], [], { ...last, booked: [p("2026-12-08")] })).toEqual(["2026-12-09"]);
   // One on its way comes each time
   expect(stillUnread(["9999"], ["9999"], last)).toEqual(["9999"]);
   expect(stillUnread(["9999"], [], last)).toEqual([]);

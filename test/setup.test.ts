@@ -319,6 +319,17 @@ describe("a consent", () => {
     expect(connect(found("e"))).toEqual(["1 - EUR", "2 - SEK", "3 e undefined"]);
   });
 
+  test("what the bank leaves out once isn't forgotten, so another account never takes this one's place", async () => {
+    const { store } = await parts();
+    const connect = (uid: string, more: { iban?: string; currency?: string }) => {
+      store.connected({ name: "OP", session: "s", until: 0, needs: [] }, [{ hash: "h", uid, label: "Tili", kind: "Account", iban: undefined, currency: undefined, ...more }]);
+      return store.accounts().map((a) => `${a.n} ${a.current ? a.uid : "-"} ${a.iban} ${a.currency}`);
+    };
+    expect(connect("a", { iban: "FI1", currency: "EUR" })).toEqual(["1 a FI1 EUR"]);
+    expect(connect("b", {})).toEqual(["1 b FI1 EUR"]);
+    expect(connect("c", { iban: "FI1", currency: "SEK" })).toEqual(["1 - FI1 EUR", "2 c FI1 SEK"]);
+  });
+
   test("disconnected while a new one is on its way: it stays away, and the new one is ended too", async () => {
     const { bank, setup, store } = await connected();
     await setup.start("Danske Bank", "en", AT_PAGE);
@@ -382,6 +393,53 @@ describe("what's kept", () => {
     expect([store.banks(), store.accounts(), store.payments(1), store.note("app"), setup.registered()]).toEqual([[], [], [], undefined, "no-key"]);
     // Nor is anything sealed left in the file
     expect(onDisk(folder)).not.toMatch(/[\w-]{100}/);
+  });
+
+  test("deleting everything asks again for an earlier consent that wasn't confirmed, and says so when it still isn't", async () => {
+    const earlier: ((all: Awaited<ReturnType<typeof connected>>) => Promise<unknown>)[] = [
+      // The one that a renewal took the place of
+      ({ connect }) => connect(),
+      ({ setup }) => setup.disconnect(1),
+    ];
+    for (const happens of earlier) {
+      for (const answers of [true, false]) {
+        const all = await connected();
+        const [first] = all.bank.sessions.keys();
+        const silent = (h: { path: string }) => (h.path === `/sessions/${first}` ? ("hang up" as const) : undefined);
+        all.bank.instead = silent;
+        await happens(all);
+        if (answers) all.bank.instead = () => undefined;
+        expect(await all.setup.deleteAll()).toBe(answers);
+        expect([...all.bank.sessions.values()].every((s) => s.ended)).toBe(answers);
+        expect(all.store.note("unended")).toBeUndefined();
+      }
+    }
+    // Without the key it can't ask
+    const { setup } = await connected();
+    setup.restart();
+    expect(await setup.deleteAll()).toBe(false);
+    expect(await setup.deleteAll()).toBe(true);
+  });
+
+  test("deleting everything while an earlier consent is just being ended: that one is ended too, and nothing is left here", async () => {
+    const { bank, connect, setup, store } = await connected();
+    const ends = () => bank.asks(/^\/sessions\//, "DELETE").length;
+    let go = () => {};
+    const open = new Promise<void>((done) => (go = done));
+    // Only the first request isn't answered
+    bank.instead = async (h) => {
+      if (h.method !== "DELETE" || ends() > 1) return undefined;
+      await open;
+      return "hang up";
+    };
+    const renewing = connect();
+    await until("the earlier one to be ended", () => ends() === 1);
+    const deleting = setup.deleteAll();
+    go();
+    await renewing;
+    expect(await deleting).toBe(true);
+    expect([...bank.sessions.values()].map((s) => s.ended)).toEqual(["CLOSED_SESSION", "CLOSED_SESSION"]);
+    expect(store.note("unended")).toBeUndefined();
   });
 
   test("a bank is forgotten at once, also when Enable Banking doesn't answer", async () => {

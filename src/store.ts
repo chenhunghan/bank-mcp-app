@@ -107,6 +107,8 @@ interface Notes {
   refused: number;
   /** Goes when everything is deleted, or begun anew. What was on its way then isn't saved: setup.ts */
   round: string;
+  /** Consents that Enable Banking hasn't said to have ended. Written before it's asked, as everything may be deleted meanwhile */
+  unended: string[];
 }
 
 /** Up to 0.2.0 it was only how many there are */
@@ -234,7 +236,8 @@ export class Store {
         const before = again.get(f);
         const fresh: Omit<Account, keyof typeof f | "current"> = { n: this.next("accounts"), bank: n, balances: [], waiting: [], covered: [], cutOff: true, unread: [], asked: [] };
         const { failed: _, ...rest } = before ?? { ...fresh, failed: undefined };
-        this.save("accounts", { ...rest, ...f, current: true });
+        // What a bank leaves out this time still tells this account from another
+        this.save("accounts", { ...rest, ...f, iban: f.iban ?? before?.iban, currency: f.currency ?? before?.currency, current: true });
       }
       return { n, before: old?.session };
     });
@@ -308,7 +311,7 @@ export class Store {
           else if (!a.covered.length && came.booked.length) a.cutOff = true;
         }
         a.covered = covered;
-        if (fine) a.unread = stillUnread(a.unread, came.unread, fetched);
+        a.unread = stillUnread(a.unread, came.unread, { ...fetched, complete: complete && fine });
         if (!complete) a.waiting = union(a.waiting, came.waiting);
         if (!complete || !fine) return;
         a.waiting = came.waiting;

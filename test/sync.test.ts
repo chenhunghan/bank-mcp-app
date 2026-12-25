@@ -485,3 +485,21 @@ test("the person disconnects while the bank answers: nothing is saved", async ()
   await Promise.all([asking, gone]);
   expect([store.accounts(), store.banks(), store.payments(1), store.note("job")]).toEqual([[], [], [], undefined]);
 });
+
+test("those that couldn't be read are told also when the answer they came in isn't taken", async () => {
+  const { store } = await connected();
+  const [account] = store.accounts();
+  const today = dayOf(Date.now());
+  const saved = store.payments(account!.n);
+  const old = addDays(today, -200);
+  store.changeAccount(account!.n, (a) => void (a.unread = [old]));
+  const come = () => {
+    store.addPage(account!.n, { booked: [], waiting: [], unread: [addDays(today, -20)] });
+    return store.settle(account!.n, Date.now(), true, addDays(today, -90));
+  };
+  for (const _ of [1, 2]) {
+    expect(come()).toBe(false);
+    expect(store.account(account!.n)!.unread).toEqual([old, addDays(today, -20)]);
+  }
+  expect(store.payments(account!.n)).toEqual(saved);
+});

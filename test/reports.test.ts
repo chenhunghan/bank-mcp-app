@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Payment } from "../src/bank/read.js";
-import { between, type Line, line } from "../src/reports.js";
-import type { Account } from "../src/store.js";
+import { between, freshness, type Line, line, missing } from "../src/reports.js";
+import type { Account, Bank } from "../src/store.js";
 
 const [MINE, SAVINGS, THIRD] = ["FI2112345600000785", "FI1410093000123458", "FI7944052020036082"];
 const p = (more: Partial<Line>): Line => ({ account: 1, day: "2026-12-10", amount: -100_000, currency: "EUR", who: "SIIRTO", ...more });
@@ -48,5 +48,22 @@ describe("a payment's line", () => {
     expect(text({ who: "SHOP", message: "Invoice SHOP 12" })).toContain("“SHOP” “Invoice SHOP 12”");
     expect(text({ who: "SHOP", unnamed: true, message: "OSTO SHOP WORKSHOP" })).toContain("“SHOP” “OSTO WORKSHOP”");
     expect(text({ who: "SHOP", unnamed: true, message: "SHOP" })).toMatch(/“SHOP”$/);
+  });
+});
+
+describe("payments that couldn't be read", () => {
+  const bank: Bank = { n: 1, name: "OP", session: "s", until: Date.now() + 90 * 86_400_000, needs: [] };
+  const account = (more: Partial<Account>): Account => ({ n: 1, hash: "h", uid: "u", bank: 1, label: "Tili", kind: "Account", iban: MINE, currency: "EUR", current: true, balances: [], waiting: [], covered: [{ from: "2026-02-01", to: "2026-12-20" }], unread: [], asked: [], ...more });
+  test("are told also of an account that the newest consent left out, since its payments are still counted", () => {
+    const says = (a: Account) => freshness([bank], [a], Date.now(), { fetching: false, refused: false, knowsVisitor: true });
+    expect(says(account({ current: false, unread: ["2026-03-01"] }))).toContain("1 payment couldn't be read and is left out.");
+    expect(says(account({ current: false })).join(" ")).not.toContain("left out");
+  });
+  test("from before the first one here: it isn't said that the bank gave none", () => {
+    const says = (...unread: string[]) => missing([account({ unread })], undefined, "2026-12-20", false);
+    expect(says("2026-01-05")).toEqual(["Payments begin on 2026-02-01: the bank gave none before that could be read."]);
+    // Nobody knows from when it is
+    expect(says("")).toEqual(says("2026-01-05"));
+    expect(says("2026-03-01", "9999")).toEqual(["Payments begin on 2026-02-01: the bank gave none before."]);
   });
 });

@@ -238,9 +238,12 @@ export class Store {
     });
   }
 
-  /** Forgets one bank and everything from it. */
+  /** Forgets one bank and everything from it, also a new consent that's just coming. */
   forgetBank(n: number): void {
     this.whole(() => {
+      const open = this.note("open");
+      // One that the person is still giving at the bank's page is meant for later
+      if (open?.used && this.banks().some((b) => b.n === n && b.name === open.bank)) this.setNote("open", undefined);
       const gone = this.accounts().filter((a) => a.bank === n);
       for (const a of gone) {
         for (const [table, column] of [["accounts", "n"], ["months", "account"], ["pages", "account"]]) this.db.run(`DELETE FROM ${table} WHERE ${column} = ?`, a.n);

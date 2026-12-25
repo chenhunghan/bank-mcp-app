@@ -319,6 +319,26 @@ describe("a consent", () => {
     expect(connect(found("e"))).toEqual(["1 - EUR", "2 - SEK", "3 e undefined"]);
   });
 
+  test("disconnected while a new one is on its way: it stays away, and the new one is ended too", async () => {
+    const { bank, setup, store } = await connected();
+    await setup.start("Danske Bank", "en", AT_PAGE);
+    const back = new URL(bank.allowAt(setup.waiting()!.url)).searchParams;
+    const go = bank.hold(/^\/sessions$/);
+    const renewing = setup.finish(back, AT_PAGE);
+    await until("the bank to be asked", () => bank.asks(/^\/sessions$/, "POST").length === 2);
+    const gone = setup.disconnect(1);
+    go();
+    expect([await renewing, await gone]).toEqual(["failed", true]);
+    expect([store.banks(), store.accounts(), store.note("job")]).toEqual([[], [], undefined]);
+    expect([...bank.sessions.values()].map((s) => s.ended)).toEqual(["CLOSED_SESSION", "CLOSED_SESSION"]);
+    // But one that they're still giving at the bank's page is meant
+    await setup.start("Danske Bank", "en", AT_PAGE);
+    expect(await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, AT_PAGE)).toBe("done");
+    await setup.start("Danske Bank", "en", AT_PAGE);
+    await setup.disconnect(1);
+    expect(await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, AT_PAGE)).toBe("done");
+  });
+
   test("two banks beside each other", async () => {
     const { store, connect, setup } = await connected();
     expect(await connect(AT_PAGE, "OP")).toBe("done");

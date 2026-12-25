@@ -204,10 +204,10 @@ export function unseen(banks: Bank[]): string {
   return never.length ? `${UNSEEN}\n${never.join(" and ")} ${never.length > 1 ? "have" : "has"} never given a scheduled payment so far, so approved ones may be missing here too.` : UNSEEN;
 }
 
-export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers">): string {
+export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers"> & { known?: (p: Line) => string }): string {
   const until = addDays(today, days);
   const ahead = [...waiting, ...booked.filter((p) => p.day > today)].filter((p) => !p.day || p.day <= until || p.status === "PDNG").toSorted((a, b) => (a.day < b.day ? -1 : 1));
-  const expected = recurring(booked.filter((p) => p.amount < 0 && p.day <= today && !own(p)), today)
+  const expected = recurring(booked.filter((p) => p.amount < 0 && p.day <= today && !own(p)), today, o.known)
     .filter((r) => !r.ended && r.next <= until && !ahead.some((p) => r.has(p) || payeeOf(p.who) === payeeOf(r.who)))
     .toSorted((a, b) => (a.next < b.next ? -1 : 1));
   const out = ahead.filter((p) => p.amount < 0 && !own(p));

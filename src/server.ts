@@ -57,6 +57,8 @@ interface Seen {
   own: (p: Line) => boolean;
   several: boolean;
   today: string;
+  /** The day that the payments of a payment's account are known up to */
+  known: (p: Line) => string;
 }
 
 export function createServer({ store, sync, place, wayIn, now = Date.now }: Parts): McpServer {
@@ -82,6 +84,7 @@ export function createServer({ store, sync, place, wayIn, now = Date.now }: Part
     const lines = all.flatMap((a) => store.payments(a.n, o.from && addDays(o.from, -SIDES_DAYS), o.to && addDays(o.to, SIDES_DAYS)).map((p) => lineOf(a, p)));
     const waiting = all.flatMap((a) => a.waiting.map((p) => lineOf(a, p)));
     const wanted = (p: Line) => accounts.some((a) => a.n === p.account);
+    const known = new Map(all.map((a) => [a.n, a.covered.at(-1)?.to ?? store.payments(a.n).at(-1)?.day]));
     const booked = lines.filter((p) => wanted(p) && p.day >= (o.from ?? "") && p.day <= (o.to ?? "9999"));
     return {
       banks: store.banks().filter((b) => accounts.some((a) => a.bank === b.n)),
@@ -91,6 +94,7 @@ export function createServer({ store, sync, place, wayIn, now = Date.now }: Part
       own: between(all, [...lines, ...waiting]),
       several: all.length > 1,
       today: dayOf(now()),
+      known: (p) => known.get(p.account) ?? dayOf(now()),
     };
   };
   /** The answer, how old it is, and what's missing in it */
@@ -181,7 +185,7 @@ export function createServer({ store, sync, place, wayIn, now = Date.now }: Part
       answer(async () => {
         const seen = await look({ account });
         const wanted = seen.booked.filter((p) => p.amount < 0 && p.day <= seen.today && !seen.own(p) && has(p, search));
-        return told(seen, recurringList(recurring(wanted, seen.today), { limit, dearer }), {});
+        return told(seen, recurringList(recurring(wanted, seen.today, seen.known), { limit, dearer }), {});
       }),
   );
 
@@ -227,7 +231,7 @@ export function createServer({ store, sync, place, wayIn, now = Date.now }: Part
     ({ days, account }) =>
       answer(async () => {
         const seen = await look({ account });
-        return told(seen, `${upcoming(seen.waiting, seen.booked, seen.own, seen.today, days, { several: seen.several, numbers: false })}\n${unseen(seen.banks)}`);
+        return told(seen, `${upcoming(seen.waiting, seen.booked, seen.own, seen.today, days, { several: seen.several, numbers: false, known: seen.known })}\n${unseen(seen.banks)}`);
       }),
   );
 

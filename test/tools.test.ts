@@ -231,6 +231,19 @@ describe("the tools", () => {
     expect(await tell("bank_connect")).toContain("The consent at “Danske Bank” has ended.");
   });
 
+  test("a rent isn't said to have stopped when only the consent has ended", async () => {
+    const { tell, bank, pass, now } = await ready();
+    for (const s of bank.sessions.values()) s.ended = "EXPIRED_SESSION";
+    pass(24 * 64);
+    const answer = await tell("bank_recurring", { search: "kotipesä" });
+    expect(answer).toContain("consent has ended");
+    expect(answer).toMatch(/^1 recurring payment,/);
+    expect(answer).not.toContain("Didn't come when they were due");
+    const next = /next about ([\d-]+)/.exec(answer)?.[1] ?? "";
+    expect(next >= dayOf(now())).toBe(true);
+    expect(await tell("bank_upcoming")).toContain(`about ${next}: “KOTIPESÄ ASUNNOT OY”`);
+  });
+
   test("a fault isn't shown with its own words, which could hold somebody's data", async () => {
     const all = await connected();
     const client = await assistant({ ...all, store: Object.create(all.store, { payments: { value: () => { throw new Error("KOTIPESÄ -890.00"); } } }) });

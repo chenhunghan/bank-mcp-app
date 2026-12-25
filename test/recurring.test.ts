@@ -36,6 +36,18 @@ describe("payments that come again", () => {
     // Ten days late isn't an end
     expect(find([p("2026-09-13", 5), p("2026-10-13", 5), p("2026-11-13", 5)])).toMatchObject([{ ended: false }]);
   });
+  test("nor is it one when nobody has looked since: the next is the first that's still to come", () => {
+    const rent = months(8, () => 890).map((x) => ({ ...x, day: addMonths(x.day, -4) }));
+    const [last, ...later] = ["2026-08-10", "2026-09-10", "2026-12-10", "2027-01-10"];
+    const seen = (known: string) => recurring(rent, today, () => known).map((r) => [r.last.day, r.next, r.ended])[0];
+    expect(seen("2026-08-20")).toEqual([last, later[2], false]);
+    // By then it should have come
+    expect(seen("2026-09-15")).toEqual([last, later[0], false]);
+    expect(seen("2026-11-15")).toEqual([last, later[0], true]);
+    // One day for each payment's account
+    const two = [...rent, ...months(8, () => 12, "TV").map((x) => ({ ...x, day: addMonths(x.day, -4) }))];
+    expect(recurring(two, today, (x) => (x.who === "TV" ? today : "2026-08-20")).map((r) => [r.who, r.ended])).toEqual([["PALVELU OY", false], ["TV", true]]);
+  });
   test("shopping isn't a contract, nor are two payments of the same kind", () => {
     const shopping = Array.from({ length: 60 }, (_, i) => p(addDays("2026-06-01", i * 3 + (i % 2)), 5 + ((i * 7919) % 60), "KAUPPA"));
     expect(find(shopping)).toEqual([]);

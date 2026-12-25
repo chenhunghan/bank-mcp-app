@@ -87,12 +87,12 @@ function nameOf(payments: Payment[]): string {
 }
 
 /** One payee can have several contracts: told apart by their reference, or by their price. */
-function contracts(payments: Payment[]): Payment[][] {
+function contracts<T extends Payment>(payments: T[]): T[][] {
   if (rhythmOf(payments)) return [payments];
   const times = new Map<string, number>();
   for (const { reference } of payments) if (reference) times.set(reference, (times.get(reference) ?? 0) + 1);
-  const groups = new Map<string, Payment[]>();
-  const rest: Payment[][] = [];
+  const groups = new Map<string, T[]>();
+  const rest: T[][] = [];
   for (const p of payments) {
     if (p.reference && (times.get(p.reference) ?? 0) > 1) {
       groups.set(p.reference, [...(groups.get(p.reference) ?? []), p]);
@@ -106,8 +106,8 @@ function contracts(payments: Payment[]): Payment[][] {
   return [...groups.values(), ...rest];
 }
 
-/** `payments`: those that went out, oldest first. `today`: the day that they're known up to. */
-export function recurring(payments: Payment[], today: string): Recurring[] {
+/** `payments`: those that went out, oldest first. `known`: the day that those of a payment's account are known up to. */
+export function recurring<T extends Payment>(payments: T[], today: string, known: (p: T) => string = () => today): Recurring[] {
   const all = byPayee(payments).flatMap(({ who, payments, has }) => contracts(payments).map((group) => ({ who, group, has })));
   return all.flatMap(({ who, group, has }) => {
     const rhythm = rhythmOf(group);
@@ -120,7 +120,10 @@ export function recurring(payments: Payment[], today: string): Recurring[] {
     if (!fixed && (rhythm.times > 12 || group.length < 5)) return [];
     const lately = group.slice(-rhythm.times);
     const each = fixed ? last.amount : lately.reduce((sum, p) => sum + p.amount, 0) / lately.length;
-    const next = rhythm.times > 12 ? addDays(last.day, rhythm.times === 52 ? 7 : 14) : addMonths(last.day, 12 / rhythm.times);
+    const nth = (n: number) => (rhythm.times > 12 ? addDays(last.day, n * (rhythm.times === 52 ? 7 : 14)) : addMonths(last.day, (n * 12) / rhythm.times));
+    let next = nth(1);
+    // Those since then may have come: nobody has looked
+    for (let n = 2; next > known(last) && next < today; n++) next = nth(n);
     return [
       {
         who,
@@ -131,7 +134,7 @@ export function recurring(payments: Payment[], today: string): Recurring[] {
         prices: fixed ? prices : undefined,
         last,
         next,
-        ended: daysBetween(last.day, today) > rhythm.days[1] * 1.5,
+        ended: daysBetween(last.day, known(last)) > rhythm.days[1] * 1.5,
         monthly: share(each * rhythm.times, 12),
       },
     ];

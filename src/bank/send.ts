@@ -19,3 +19,6 @@ export class NoAnswer extends Error {
 /** Enable Banking waits for the bank, which can take long */
 export const ANSWER_MS = 45_000;
 export const MOST_BYTES = 8 * 1024 * 1024;
+
+/** “Too many requests” is one as soon as it begins, also when the rest is lost: Enable Banking mustn't be asked again in spite of it. */
+export const isNo = (status: number): boolean => status === 429;

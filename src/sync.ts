@@ -49,6 +49,8 @@ export const LIMITS = {
 
 export const nobody = "No bank is connected yet. bank_connect gives the person a page where they do it themselves.";
 
+const is = (item: Item) => (i: Item): boolean => i.account === item.account && i.what === item.what;
+
 export class Sync {
   private running: Promise<void> | undefined;
   private visitor: { who: Visitor; until: number } | undefined;
@@ -101,60 +103,62 @@ export class Sync {
       if (!items.length) return;
       // Whoever was at our page a minute ago isn't the one who asks now
       this.visitor = undefined;
-      this.save(items, now + LIMITS.refreshMs);
+      this.save(items);
     });
   }
 
   private itemsFor(a: Account, first: boolean): Item[] {
+    // Or the new pages would be taken for more of the old ones
+    this.keep(a.n);
     const today = dayOf(this.now());
     const last = a.covered.at(-1)?.to;
     const back = addDays(today, -LIMITS.backDays);
     const again = last && addDays(last, -LIMITS.againDays);
     const from = first ? {} : { from: again && again > back ? again : back };
+    const rest = { pages: 0, tries: 0, until: this.now() + (first ? LIMITS.firstMs : LIMITS.refreshMs) };
     return [
-      { account: a.n, what: "balances", pages: 0, tries: 0 },
-      { account: a.n, what: "payments", ...from, pages: 0, tries: 0 },
+      { account: a.n, what: "balances", ...rest },
+      { account: a.n, what: "payments", ...from, ...rest },
     ];
   }
-  private save(items: Item[], until: number): void {
-    for (const { account } of items) this.store.dropPages(account);
-    this.store.setNote("job", { id: randomBytes(8).toString("base64url"), until, items });
+  private save(items: Item[]): void {
+    this.store.setNote("job", { id: randomBytes(8).toString("base64url"), until: Math.max(...items.map((i) => i.until ?? 0)), items });
   }
+  private late = (job: Job, item: Item): boolean => (item.until ?? job.until) <= this.now();
   /** Whether something is being fetched, from this bank or from any */
   private goesOn(bank?: number): boolean {
     const job = this.store.note("job");
-    return job !== undefined && job.until > this.now() && (bank === undefined || job.items.some((i) => this.store.account(i.account)?.bank === bank));
+    return job?.items.some((i) => !this.late(job, i) && (bank === undefined || this.store.account(i.account)?.bank === bank)) ?? false;
   }
 
-  /**
-   * The person is at our page: right after a consent, when all history comes, or
-   * at the button that fetches the newest. False when there's nothing to do.
-   */
-  async begin(n: number, first: boolean, visitor: Visitor): Promise<boolean> {
+  /** The button that fetches the newest, with the person at our page. False when there's nothing to do. */
+  async begin(n: number, visitor: Visitor): Promise<boolean> {
     this.visitor = { who: visitor, until: this.now() + LIMITS.presentMs };
-    // The button never starts over what's on its way: that could be the long history, which comes only once
-    const already = () => !first && this.goesOn(n);
-    const plan = () => {
-      if (already()) return true;
-      const now = this.now();
-      const there = this.presence(this.store.banks().find((b) => b.n === n));
-      const mine = this.store.accounts().filter((a) => a.bank === n && a.current);
-      // Without the person's address the bank counts it, so it counts here too
-      const some = mine.filter((a) => first || (now - (a.paymentsAt ?? 0) > (there ? LIMITS.pressMs : LIMITS.newestMs) && (there || a.asked.filter((at) => at > now - DAY).length < LIMITS.perDay)));
-      if (!there) for (const a of some) this.store.changeAccount(a.n, (c) => void (c.asked = [...c.asked.filter((at) => at > now - DAY), now]));
-      if (!some.length) return false;
-      const job = this.job();
-      const others = job?.items.filter((i) => !some.some((a) => a.n === i.account)) ?? [];
-      // Payments before balances: old ones come only for a while
-      const items = some.flatMap((a) => this.itemsFor(a, first)).toSorted((a, b) => Number(a.what === "balances") - Number(b.what === "balances"));
-      const until = now + (first ? LIMITS.firstMs : LIMITS.refreshMs);
-      this.save([...items, ...others.map((i): Item => ({ ...i, key: undefined, pages: 0 }))], job && others.length ? Math.max(until, job.until) : until);
-      return true;
-    };
-    const begun = already() || (await this.place.alone(async () => this.store.whole(plan)));
+    // It never starts over what's on its way: that could be the long history, which comes only once
+    const begun = this.goesOn(n) || (await this.place.alone(async () => this.store.whole(() => this.goesOn(n) || this.want(n, false))));
     // Not waited for: the page says that it goes on
     if (begun) void this.run().catch(() => undefined);
     return begun;
+  }
+  /** All history of a bank, which comes only right after a consent. In the step that saves the consent: what's on its way goes by the old one. */
+  first(n: number, visitor: Visitor): void {
+    this.visitor = { who: visitor, until: this.now() + LIMITS.presentMs };
+    this.want(n, true);
+  }
+  private want(n: number, first: boolean): boolean {
+    const now = this.now();
+    const there = this.presence(this.store.banks().find((b) => b.n === n));
+    const mine = this.store.accounts().filter((a) => a.bank === n && a.current);
+    // Without the person's address the bank counts it, so it counts here too
+    const some = mine.filter((a) => first || (now - (a.paymentsAt ?? 0) > (there ? LIMITS.pressMs : LIMITS.newestMs) && (there || a.asked.filter((at) => at > now - DAY).length < LIMITS.perDay)));
+    if (!there) for (const a of some) this.store.changeAccount(a.n, (c) => void (c.asked = [...c.asked.filter((at) => at > now - DAY), now]));
+    if (!some.length) return false;
+    const job = this.job();
+    // Another bank's go on, and before these: their time is over sooner, and nobody knows how long the key for a next page is good
+    const others = job?.items.filter((i) => !some.some((a) => a.n === i.account)).map((i) => ({ until: job.until, ...i })) ?? [];
+    // Payments before balances: old ones come only for a while
+    this.save([...others, ...some.flatMap((a) => this.itemsFor(a, first))].toSorted((a, b) => Number(a.what === "balances") - Number(b.what === "balances")));
+    return true;
   }
 
   /** Goes on with what has to be fetched, also what another process or an earlier run began. */
@@ -176,28 +180,23 @@ export class Sync {
     }
   }
 
-  /** The job, unless it's too late for it. What it had fetched is kept. */
+  /** The job, without what it's too late for. */
   private job(): Job | undefined {
     const job = this.store.note("job");
-    if (!job || job.until > this.now()) return job;
-    this.store.whole(() => {
-      for (const i of job.items) if (i.pages) this.settle(i, false);
-      this.store.setNote("job", undefined);
-    });
-    return undefined;
+    if (!job?.items.some((i) => this.late(job, i))) return job;
+    this.drop((i) => this.late(job, i));
+    return this.store.note("job");
   }
   /** Makes one request, and saves what came. Gives how long to wait before the next. */
   private async step(): Promise<number | undefined> {
     const job = this.job();
     if (!job) return undefined;
     const item = job.items[0];
-    const account = item && this.store.account(item.account);
+    if (!item) return void this.store.setNote("job", undefined);
+    const account = this.store.account(item.account);
     const bank = account && this.store.banks().find((b) => b.n === account.bank);
     const app = this.known();
-    if (!item || !account?.current || !bank?.session || !app) {
-      this.next(job, (i) => i !== item);
-      return undefined;
-    }
+    if (!account?.current || !bank?.session || !app) return void this.drop(is(item));
     const there = this.presence(bank);
     /** The person may have disconnected the bank meanwhile: then nothing is saved */
     const still = () => this.store.note("job")?.id === job.id && this.store.account(account.n)?.uid === account.uid;
@@ -213,7 +212,7 @@ export class Sync {
             a.balancesAt = this.now();
             delete a.failed;
           });
-          this.next(job, (i) => i !== item);
+          this.next(item);
         });
       } else {
         const { key, ...page } = readPayments(await this.bank.transactions(app, account.uid, { from: item.from, longest: item.from === undefined, key: item.key }, there));
@@ -222,41 +221,51 @@ export class Sync {
           heard();
           this.store.addPage(account.n, page);
           const goesOn = key !== undefined && key !== item.key && item.pages + 1 < LIMITS.pages;
-          if (goesOn) return this.next(job, () => true, { ...item, key, pages: item.pages + 1, tries: 0 });
+          if (goesOn) return this.next(item, { ...item, key, pages: item.pages + 1, tries: 0 });
           if (!this.settle(item, key === undefined)) this.fail(account.n, "odd");
-          this.next(job, (i) => i !== item);
+          this.next(item);
         });
       }
       return undefined;
     } catch (err) {
-      return this.store.whole(() => (still() ? this.failed(err, job, item, account, bank) : undefined));
+      return this.store.whole(() => (still() ? this.failed(err, item, account, bank) : undefined));
     }
   }
 
   private presence(bank: Bank | undefined): Presence | undefined {
     return bank && this.visitor && this.visitor.until > this.now() ? presenceOf(this.visitor.who, bank.needs) : undefined;
   }
-  private settle(item: Item, complete: boolean): boolean {
+  private settle(item: Pick<Item, "account" | "from">, complete: boolean): boolean {
     const at = this.now();
     return this.store.settle(item.account, at, (saved, { booked }, covered) => merge(saved, covered, { booked, from: item.from, today: dayOf(at), complete }), complete);
   }
-  /** Keeps some of the job's items; `instead` takes the place of the first. */
-  private next(job: Job, keep: (item: Item) => boolean, instead?: Item): void {
-    const items = job.items.filter(keep).map((i, at) => (at === 0 && instead ? instead : i));
+  /** What has come of an account's payments is kept, though the rest doesn't come: a bank may not give it again. */
+  private keep(account: number): void {
+    this.settle({ account, from: undefined }, false);
+  }
+  /** Takes an item off the job, or puts another one in its place. As the job is now: a bank may have been disconnected meanwhile. */
+  private next(item: Item, instead?: Item): void {
+    const job = this.store.note("job");
+    if (!job) return;
+    const items = job.items.flatMap((i) => (is(item)(i) ? (instead ?? []) : i));
     this.store.setNote("job", items.length ? { ...job, items } : undefined);
+  }
+  /** Gives up on some of the job's items. */
+  private drop(which: (item: Item) => boolean): void {
+    this.store.whole(() => {
+      for (const i of this.store.note("job")?.items.filter(which) ?? []) {
+        if (i.what === "payments") this.keep(i.account);
+        this.next(i);
+      }
+    });
   }
   private fail(account: number, why: NonNullable<Account["failed"]>["why"]): void {
     this.store.changeAccount(account, (a) => void (a.failed = { at: this.now(), why }));
   }
 
-  private failed(err: unknown, job: Job, item: Item, account: Account, bank: Bank): number | undefined {
+  private failed(err: unknown, item: Item, account: Account, bank: Bank): number | undefined {
     const now = this.now();
     const why = err instanceof Refused ? err.why : "odd";
-    const drop = (which: (i: Item) => boolean) => {
-      // What had come of a long history is kept
-      for (const i of job.items.filter(which)) if (i.pages) this.settle(i, false);
-      this.next(job, (i) => !which(i));
-    };
     const ofBank = (i: Item) => this.store.account(i.account)?.bank === bank.n;
     switch (why) {
       case "ended":
@@ -264,23 +273,23 @@ export class Sync {
           delete b.session;
           b.until = Math.min(b.until, now);
         });
-        return void drop(ofBank);
+        return void this.drop(ofBank);
       case "app":
         this.store.setNote("refused", now);
-        return void drop(() => true);
+        return void this.drop(() => true);
       case "limit": {
         const wait = Math.min(Math.max((err as Refused).waitMs ?? 0, LIMITS.pauseMs), DAY);
         this.store.changeBank(bank.n, (b) => void (b.pausedUntil = now + wait));
-        return void drop(ofBank);
+        return void this.drop(ofBank);
       }
       case "presence":
         this.store.changeBank(bank.n, (b) => void (b.attended = true));
-        return void drop(ofBank);
+        return void this.drop(ofBank);
       case "period": {
         const nearer = addDays(dayOf(now), -30);
         if (item.from !== undefined && item.from < nearer) {
-          this.store.dropPages(account.n);
-          return void this.next(job, () => true, { account: account.n, what: "payments", from: nearer, pages: 0, tries: 0 });
+          this.keep(account.n);
+          return void this.next(item, { ...item, from: nearer, key: undefined, pages: 0, tries: 0 });
         }
         break;
       }
@@ -288,11 +297,11 @@ export class Sync {
       case "silent":
         // Reading again does no harm, but only a few times
         if (item.tries < 1) {
-          this.next(job, () => true, { ...item, tries: item.tries + 1 });
+          this.next(item, { ...item, tries: item.tries + 1 });
           return 3000;
         }
     }
     this.fail(account.n, why);
-    return void drop((i) => i.account === account.n);
+    return void this.drop((i) => i.account === account.n);
   }
 }

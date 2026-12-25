@@ -175,17 +175,19 @@ export class Setup {
   private async trade(open: Open, code: string, visitor: Visitor): Promise<Ended> {
     try {
       const app = this.known();
-      const session = readSession(await this.place.alone(() => this.bank.session(app, code, presenceOf(visitor, open.needs))));
-      // Everything was deleted, or another one was started, or another key was given, while the bank answered
-      const wanted = this.store.note("open")?.state === open.state && sameApp(this.store.note("app"), app);
-      if (!wanted || !session.accounts.length) {
+      const { session, wanted, saved } = await this.place.alone(async () => {
+        const session = readSession(await this.bank.session(app, code, presenceOf(visitor, open.needs)));
+        // Everything was deleted, or another one was started, or another key was given, while the bank answered
+        const wanted = this.store.note("open")?.state === open.state && sameApp(this.store.note("app"), app);
+        return { session, wanted, saved: wanted && session.accounts.length ? this.save(open, session, visitor) : undefined };
+      });
+      if (!saved) {
         await this.end(app, session.id);
         return !wanted ? "failed" : session.business ? "business" : "none";
       }
-      const { n, before } = this.store.connected({ name: open.bank, session: session.id, until: session.until ?? open.ends, needs: open.needs }, session.accounts);
       // One consent for each bank is enough
-      if (before) await this.end(app, before);
-      await this.sync.begin(n, true, visitor);
+      if (saved.before) await this.end(app, saved.before);
+      void this.sync.run().catch(() => undefined);
       return "done";
     } catch (err) {
       // Sending the code again could only fail: the person starts again
@@ -193,8 +195,17 @@ export class Setup {
     }
   }
 
+  /** Saves a consent together with the plan to fetch all history, so that no page is asked for or taken in between: what was on its way belongs to the old one. */
+  private save(open: Open, session: ReturnType<typeof readSession>, visitor: Visitor): { before: string | undefined } {
+    return this.store.whole(() => {
+      const { n, before } = this.store.connected({ name: open.bank, session: session.id, until: session.until ?? open.ends, needs: open.needs }, session.accounts);
+      this.sync.first(n, visitor);
+      return { before };
+    });
+  }
+
   /** The person wants the newest, at our page. */
-  refresh = (n: number, visitor: Visitor): Promise<boolean> => this.sync.begin(n, false, visitor);
+  refresh = (n: number, visitor: Visitor): Promise<boolean> => this.sync.begin(n, visitor);
 
   /** Until nothing is on its way that would be lost */
   async idle(): Promise<void> {

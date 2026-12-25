@@ -2,7 +2,7 @@
 import { describe, expect, test } from "vitest";
 import { LIMITS } from "../src/sync.js";
 import { addDays, dayOf } from "../src/units.js";
-import { AT_PAGE, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
+import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
 
 const READS = /^\/accounts\//;
 const PAYMENTS = /\/transactions$/;
@@ -111,6 +111,82 @@ describe("after a consent", () => {
     expect(store.payments(1).length).toBeGreaterThan(150);
     const recent = bank.accounts[0]!.payments.filter((p) => !p.status && p.day >= addDays(back, 5));
     expect(store.payments(1, addDays(back, 5))).toHaveLength(recent.length);
+  });
+});
+
+describe("while a long history is on its way", () => {
+  /** The first pages have come, and the rest waits */
+  async function halfway() {
+    const all = await connected({ place: { runs: { most: 4, again: () => undefined } } });
+    const { bank, store, setup, sync } = all;
+    expect(store.note("job")!.items[0]).toMatchObject({ account: 1, what: "payments", pages: 4 });
+    /** Those of a bank's first account */
+    const whole = bank.accounts[0]!.payments.filter((p) => !p.status).length;
+    const rest = async () => {
+      while (store.note("job")) await sync.run();
+    };
+    const connect = async (name: string) => {
+      await setup.start(name, "en", AT_PAGE);
+      const ended = await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, AT_PAGE);
+      await sync.going();
+      return ended;
+    };
+    return { ...all, whole, rest, connect, asked: () => bank.asks(PAYMENTS).map((h) => `${h.path} ${h.query.get("date_from")} ${h.query.get("continuation_key")}`) };
+  }
+
+  test("another bank is connected: it goes on from the same page", async () => {
+    const { store, connect, rest, whole, asked } = await halfway();
+    expect(await connect("OP")).toBe("done");
+    await rest();
+    expect(store.accounts().map((a) => [a.bank, a.covered.length])).toEqual([[1, 1], [1, 1], [2, 1], [2, 1]]);
+    expect(store.payments(1)).toHaveLength(whole);
+    expect(store.payments(3)).toHaveLength(whole);
+    expect(asked()).toHaveLength(new Set(asked()).size);
+  });
+
+  test("another bank's newest is wanted: it goes on from the same page", async () => {
+    const { store, setup, connect, rest, whole, asked, pass } = await halfway();
+    await connect("OP");
+    await rest();
+    pass(1);
+    await connect("Danske Bank");
+    expect(store.note("job")!.items.map((i) => store.account(i.account)!.bank)).toEqual([1, 1, 1, 1]);
+    const before = store.note("job")!.items[0]!;
+    expect(before.pages).toBeGreaterThan(0);
+    expect(await setup.refresh(2, AT_PAGE)).toBe(true);
+    expect(store.note("job")!.items.find((i) => i.account === before.account)).toMatchObject({ key: before.key, pages: before.pages });
+    await rest();
+    expect(store.payments(1)).toHaveLength(whole);
+    expect(asked()).toHaveLength(new Set(asked()).size);
+  });
+
+  test("it's given anew without the account, and the other ones are refused: what came of it stays", async () => {
+    const { bank, store, connect, rest } = await halfway();
+    bank.accounts[0]!.linked = false;
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { status: 429, body: JSON.stringify({ error: "ASPSP_RATE_LIMIT_EXCEEDED" }) } : undefined);
+    expect(await connect("Danske Bank")).toBe("done");
+    await rest();
+    expect(store.account(1)).toMatchObject({ current: false });
+    expect(store.payments(1)).toHaveLength(300 - 2);
+  });
+
+  test("it's given anew, and refused: what came stays", async () => {
+    const { bank, store, connect, rest } = await halfway();
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { status: 429, body: JSON.stringify({ error: "ASPSP_RATE_LIMIT_EXCEEDED" }) } : undefined);
+    expect(await connect("Danske Bank")).toBe("done");
+    await rest();
+    expect(store.payments(1)).toHaveLength(300 - 2);
+  });
+
+  test("the person registers anew: what came stays, also after the next consent", async () => {
+    const { bank, store, setup, connect, rest } = await halfway();
+    setup.restart();
+    const { name, text } = bank.register(BACK);
+    await setup.take(text, name, BACK);
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { status: 429, body: JSON.stringify({ error: "ASPSP_RATE_LIMIT_EXCEEDED" }) } : undefined);
+    expect(await connect("Danske Bank")).toBe("done");
+    await rest();
+    expect(store.payments(1)).toHaveLength(300 - 2);
   });
 });
 

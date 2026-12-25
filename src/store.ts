@@ -8,6 +8,7 @@ import type { Why } from "./bank/client.js";
 import type { Balance, PageOfPayments, Payment } from "./bank/read.js";
 import type { Database, Row } from "./database.js";
 import type { Keys } from "./keys.js";
+import { union } from "./merge.js";
 
 /** A bank that the person gave a consent for */
 export interface Bank {
@@ -67,10 +68,13 @@ export interface Item {
   key?: string;
   pages: number;
   tries: number;
+  /** Too late for it after this. Missing in those from up to 0.2.0: then the job's */
+  until?: number;
 }
 /** What's being fetched now. It's saved, so that it can go on after a stop. */
 export interface Job {
   id: string;
+  /** When it's too late for all of it */
   until: number;
   items: Item[];
 }
@@ -240,15 +244,13 @@ export class Store {
   addPage(account: number, page: Omit<PageOfPayments, "key">): void {
     this.db.run("INSERT INTO pages (account, sealed) VALUES (?, ?)", account, this.seal(`page ${account}`, page));
   }
-  dropPages(account: number): void {
-    this.db.run("DELETE FROM pages WHERE account = ?", account);
-  }
 
-  /** Puts the fetched pages in their place (merge.ts), and says whether all is well. `merge` gets what was saved and what came. */
+  /** Puts the fetched pages in their place (merge.ts), and says whether all is well. `merge` gets what was saved and what came. Nothing else takes a page away, but for the person: a bank may give it only once. */
   settle(account: number, at: number, merge: (saved: Payment[], came: Omit<PageOfPayments, "key">, covered: Period[]) => { payments: Payment[]; covered: Period[]; fine: boolean }, complete: boolean): boolean {
     return this.whole(() => {
       const pages = this.db.all("SELECT sealed FROM pages WHERE account = ? ORDER BY n", account).flatMap((row) => this.open<Omit<PageOfPayments, "key">>(`page ${account}`, row) ?? []);
-      this.dropPages(account);
+      if (!complete && !pages.length) return true;
+      this.db.run("DELETE FROM pages WHERE account = ?", account);
       const now = this.account(account);
       if (!now) return true;
       const came = { booked: pages.flatMap((p) => p.booked), waiting: pages.flatMap((p) => p.waiting), unread: pages.reduce((sum, p) => sum + p.unread, 0) };
@@ -256,6 +258,7 @@ export class Store {
       this.savePayments(account, payments);
       this.changeAccount(account, (a) => {
         a.covered = covered;
+        if (!complete) a.waiting = union(a.waiting, came.waiting);
         if (!complete || !fine) return;
         a.waiting = came.waiting;
         a.unread = came.unread;

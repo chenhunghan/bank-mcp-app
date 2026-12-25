@@ -13,16 +13,20 @@ const EDGE_DAYS = 3;
 /** Not by its text or the bank's own mark, since those can change. Two on one day with the same amount are told apart by how many there are. */
 const same = (p: Payment): string => `${p.day} ${p.amount} ${p.currency}`;
 
-/** All that came, and those saved that aren't among them. */
-function union(saved: Payment[], came: Payment[]): Payment[] {
+/** Those of the list that have none among the others, each of which stands for one. */
+function without<T>(list: T[], others: T[], keyOf: (item: T) => string): T[] {
   const left = new Map<string, number>();
-  for (const p of came) left.set(same(p), (left.get(same(p)) ?? 0) + 1);
-  const more = saved.filter((p) => {
-    const n = left.get(same(p)) ?? 0;
-    left.set(same(p), n - 1);
+  for (const o of others) left.set(keyOf(o), (left.get(keyOf(o)) ?? 0) + 1);
+  return list.filter((item) => {
+    const n = left.get(keyOf(item)) ?? 0;
+    left.set(keyOf(item), n - 1);
     return n <= 0;
   });
-  return [...more, ...came];
+}
+/** All that came, and those saved that aren't among them. First goes what's the same in every word: of two payments with one day and amount, only one may have come. */
+export function union(saved: Payment[], came: Payment[]): Payment[] {
+  const [others, changed] = [without(saved, came, JSON.stringify), without(came, saved, JSON.stringify)];
+  return [...without(others, changed, same), ...came];
 }
 
 export interface Fetched {

@@ -35,6 +35,15 @@ describe("putting new payments beside the saved ones", () => {
     expect(payments).toEqual([p("2026-12-10", -6), p("2026-12-10", -5)]);
   });
 
+  test("of two payments with one day and amount, the one that didn't come again stays", () => {
+    const [milk, bus] = [p("2026-12-18", -5, { who: "MAITO" }), p("2026-12-18", -5, { who: "BUSSI" })];
+    for (const [came, other] of [[milk, bus], [bus, milk]] as const) {
+      // A part of an answer can end between them, and so can the edge of a whole one
+      expect(merge([milk, bus], covered, { booked: [came], from: undefined, today, complete: false }).payments).toEqual([other, came]);
+      expect(merge([milk, bus], covered, { booked: [came, p("2026-12-22")], from: "2026-12-18", today, complete: true }).payments).toEqual([other, came, p("2026-12-22")]);
+    }
+  });
+
   test("an empty answer where there were payments is a failure", () => {
     const saved = [p("2026-12-01"), p("2026-12-18")];
     expect(merge(saved, covered, { booked: [], from: "2026-12-10", today, complete: true })).toEqual({ payments: saved, covered, fine: false });

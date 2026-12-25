@@ -111,6 +111,22 @@ interface Notes {
 const unreadOf = ({ unread }: { unread: string[] | number }): string[] => (Array.isArray(unread) ? unread : Array<string>(Number(unread) || 0).fill(""));
 const month = (day: string): string => day.slice(0, 7);
 
+/** Which account each of a new consent's was before. By its number and currency too, as another one's history could take the place of the saved one. */
+function knownAgain<F extends Pick<Account, "hash" | "iban" | "currency">>(known: Account[], found: F[]): Map<F, Account> {
+  const again = new Map<F, Account>();
+  const exact = (a: Account, f: F) => a.hash === f.hash && a.iban === f.iban && a.currency === f.currency;
+  // A bank may leave out the one or the other
+  const fits = (a: Account, f: F) => a.hash === f.hash && (["iban", "currency"] as const).every((key) => !a[key] || !f[key] || a[key] === f[key]);
+  for (const alike of [exact, fits]) {
+    const [accounts, others] = [known.filter((a) => ![...again.values()].includes(a)), found.filter((f) => !again.has(f))];
+    for (const f of others) {
+      const [a, ...more] = accounts.filter((a) => alike(a, f));
+      if (a && !more.length && others.filter((o) => alike(a, o)).length === 1) again.set(f, a);
+    }
+  }
+  return again;
+}
+
 export class Store {
   constructor(
     private db: Database,
@@ -200,8 +216,8 @@ export class Store {
   }
 
   /**
-   * Saves a new consent. An account that was there before is known by its hash, and
-   * keeps its history; one that the new consent leaves out keeps what was saved.
+   * Saves a new consent. An account that was there before is known again, and keeps
+   * its history; one that the new consent leaves out keeps what was saved.
    * Gives the bank's number, and the consent that this one replaces.
    */
   connected(bank: Omit<Bank, "n" | "session"> & { session: string }, found: Pick<Account, "hash" | "uid" | "label" | "kind" | "iban" | "currency">[]): { n: number; before: string | undefined } {
@@ -211,8 +227,9 @@ export class Store {
       this.save("banks", { ...(old?.scheduled && { scheduled: true }), ...bank, n });
       const known = this.accounts().filter((a) => a.bank === n);
       for (const a of known) this.save("accounts", { ...a, current: false });
+      const again = knownAgain(known, found);
       for (const f of found) {
-        const before = known.find((a) => a.hash === f.hash);
+        const before = again.get(f);
         const fresh: Omit<Account, keyof typeof f | "current"> = { n: this.next("accounts"), bank: n, balances: [], waiting: [], covered: [], cutOff: true, unread: [], asked: [] };
         const { failed: _, ...rest } = before ?? { ...fresh, failed: undefined };
         this.save("accounts", { ...rest, ...f, current: true });

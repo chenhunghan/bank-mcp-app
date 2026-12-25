@@ -3,7 +3,7 @@ import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:cryp
 import { describe, expect, test } from "vitest";
 import { type NotAKey, Passes, readKey } from "../src/bank/app.js";
 import { OPEN_MS } from "../src/setup.js";
-import { pair } from "./emulator/bank.js";
+import { type FakeBank, pair } from "./emulator/bank.js";
 import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN, until } from "./support/setup.js";
 
 const back = (address: string) => new URL(address).searchParams;
@@ -286,6 +286,37 @@ describe("a consent", () => {
     expect(store.payments(2)).toHaveLength(24);
     expect([...bank.sessions.values()].map((s) => s.ended)).toEqual(["CLOSED_SESSION", undefined]);
     expect(store.banks()).toHaveLength(1);
+  });
+
+  test("two accounts with one number, in two currencies: each keeps its own payments, whichever comes first", async () => {
+    const krona = (bank: FakeBank) => {
+      const [first, second] = bank.accounts;
+      Object.assign(second!, { hash: first!.hash, iban: first!.iban, currency: "SEK" });
+    };
+    const { bank, store, connect, pass } = await connected({ before: krona });
+    const accounts = store.accounts().map((a) => [a.n, a.currency, store.payments(a.n).length]);
+    expect(accounts).toEqual(["EUR", "SEK"].map((currency, i) => [i + 1, currency, bank.accounts[i]!.payments.filter((p) => !p.status).length]));
+    const saved = [store.payments(1), store.payments(2)];
+    for (const change of [() => bank.accounts.reverse(), () => (bank.accounts[1]!.linked = false), () => (bank.accounts[1]!.linked = true)]) {
+      change();
+      pass(1);
+      expect(await connect()).toBe("done");
+      expect(store.accounts().map((a) => [a.n, a.currency])).toEqual([[1, "EUR"], [2, "SEK"]]);
+      expect([store.payments(1), store.payments(2)]).toEqual(saved);
+    }
+  });
+
+  test("an account whose currency or number the bank leaves out is known again, unless it could be either of two", async () => {
+    const { store } = await parts();
+    const found = (uid: string, more: { iban?: string; currency?: string } = {}) => ({ hash: "h", uid, label: "Tili", kind: "Account", iban: undefined, currency: undefined, ...more });
+    const connect = (...accounts: ReturnType<typeof found>[]) => {
+      store.connected({ name: "OP", session: "s", until: 0, needs: [] }, accounts);
+      return store.accounts().map((a) => `${a.n} ${a.current ? a.uid : "-"} ${a.currency}`);
+    };
+    expect(connect(found("a", { iban: "FI1" }))).toEqual(["1 a undefined"]);
+    expect(connect(found("b", { iban: "FI1", currency: "EUR" }))).toEqual(["1 b EUR"]);
+    expect(connect(found("c", { currency: "SEK" }), found("d", { currency: "EUR" }))).toEqual(["1 d EUR", "2 c SEK"]);
+    expect(connect(found("e"))).toEqual(["1 - EUR", "2 - SEK", "3 e undefined"]);
   });
 
   test("two banks beside each other", async () => {

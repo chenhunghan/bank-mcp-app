@@ -30,7 +30,7 @@ What this program relies on, and where each fact comes from. Read in December 20
 - `GET /application`: whether it's active, its environment and return addresses. The pages check these. It also says its name and description (S).
 - `GET /aspsps?country=FI`: the banks, how long a consent can last, and which headers about the person each needs.
 - `POST /auth` gives the address of the bank's page. `POST /sessions` trades the code for a consent with its accounts. `DELETE /sessions/{id}` ends it.
-- `GET /accounts/{uid}/balances`, `GET /accounts/{uid}/transactions`. An account's `uid` is new at each consent. `identification_hash` stays the same.
+- `GET /accounts/{uid}/balances`, `GET /accounts/{uid}/transactions`. An account's `uid` is new at each consent. `identification_hash` stays the same, but it's based on the account's number, and Enable Banking says that not every one is an account's own. So accounts are told apart by their number and currency too.
 - Transactions come in pages with a `continuation_key`. **A page can be empty and still not be the last.**
 - `entry_reference` is a payment's lasting mark, but banks may leave it out or change it. That's why merging goes by day and amount (`src/merge.ts`).
 - Errors have a name in `error`. Go by that, not by the status.

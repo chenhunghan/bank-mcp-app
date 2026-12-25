@@ -28,6 +28,11 @@ describe("money between the person's own accounts", () => {
     expect(found(out("2026-12-10"), came("2026-12-10", MINE), came("2026-12-10"))).toEqual([true, true, false]);
     expect(found(out("2026-12-10"), came("2026-12-10", "FI9999999999999999"), came("2026-12-14"), { ...came("2026-12-10"), amount: 99_999 })).toEqual([true, false, false, false]);
   });
+  test("two accounts can have one number, in two currencies", () => {
+    const both = [accounts[0], accounts[1], { n: 3, iban: SAVINGS }] as Account[];
+    const lines = [out("2026-12-10"), came("2026-12-10"), { ...came("2026-12-10"), account: 3, currency: "SEK" }];
+    expect(lines.map(between(both, lines))).toEqual([true, true, false]);
+  });
   test("equal transfers from two accounts: the order in which they're read makes no difference", () => {
     const lines = [p({ account: 1, day: "2026-12-13", other: THIRD }), p({ account: 2, day: "2026-12-10", other: THIRD }), p({ account: 3, day: "2026-12-11", amount: 100_000 }), p({ account: 3, day: "2026-12-16", amount: 100_000 })];
     // Here the side that names the first is needed by the second

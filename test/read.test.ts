@@ -92,6 +92,9 @@ test("accounts: only a private person's own, and never the holder's name", () =>
   const read = readSession({ session_id: "s", accounts: [account, { ...account, uid: "u2", identification_hash: "h2", usage: "ORGA" }, { ...account, uid: null }], access: { valid_until: "2027-01-01T00:00:00+00:00" } });
   expect(read).toEqual({ id: "s", until: Date.parse("2027-01-01"), business: 1, shut: 1, accounts: [{ hash: "h1", uid: "u1", label: "Arki", kind: "Current account", iban: "FI2112345600000785", currency: "EUR" }] });
   expect(JSON.stringify(read)).not.toContain("Testinen");
+  // One number in two currencies is two accounts
+  const two = readSession({ session_id: "s", accounts: [account, { ...account, uid: "u2", currency: "SEK" }, { ...account, uid: "u3" }] }).accounts;
+  expect(two.map((a) => [a.uid, a.hash, a.currency])).toEqual([["u3", "h1", "EUR"], ["u2", "h1", "SEK"]]);
 });
 
 describe("saying that the person is there", () => {

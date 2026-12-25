@@ -110,7 +110,8 @@ export class World {
     const today = dayOf(this.clock);
     this.bank.now = this.now;
     this.bank.size = 5;
-    this.bank.accounts = [account(MINE, "ARKI", "one", "EUR", today), account(MINE, "SÄÄSTÖ", "two", "EUR", today), account(OTHER, "MUU", "one", "EUR", today)];
+    // 0.2.0 couldn't tell two of one number apart
+    this.bank.accounts = [account(MINE, "ARKI", "one", "EUR", today), released ? account(MINE, "SÄÄSTÖ", "two", "EUR", today) : account(MINE, "SÄÄSTÖ", "one", "SEK", today), account(OTHER, "MUU", "one", "EUR", today)];
     this.bank.instead = (h) => {
       if (!this.watched || !PAYMENTS.test(h.path) || this.owner(h.path)?.bank !== MINE) return undefined;
       this.before(this.nth++);

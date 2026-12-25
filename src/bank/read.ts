@@ -16,7 +16,7 @@ export interface BankChoice {
 }
 
 export interface Found {
-  /** The same at each new consent */
+  /** The same at each new consent. Based on the account's number, so accounts in different currencies can share it */
   hash: string;
   /** What this consent calls it */
   uid: string;
@@ -119,7 +119,7 @@ export function readSession(answer: Json): { id: string; until: number | undefin
       const kind = KINDS[String(a["cash_account_type"])] ?? "Account";
       const hash = textOf(a["identification_hash"]) ?? createHash("sha256").update(`${number ?? uid} ${currency}`).digest("base64url");
       // `name` is the holder's own name, which nothing here needs
-      accounts.set(hash, { hash, uid, label: clean(a["details"], 40) ?? clean(a["product"], 40) ?? kind, kind, iban: number, currency: currency === "XXX" ? undefined : currency });
+      accounts.set([hash, number, currency].join(" "), { hash, uid, label: clean(a["details"], 40) ?? clean(a["product"], 40) ?? kind, kind, iban: number, currency: currency === "XXX" ? undefined : currency });
     }
   }
   const until = isObject(answer["access"]) ? Date.parse(String(answer["access"]["valid_until"])) : NaN;

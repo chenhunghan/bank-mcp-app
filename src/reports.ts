@@ -39,9 +39,11 @@ export const lineOf = (a: Account, { other, ...p }: Payment): Line => ({ ...p, .
  * then the rest, changing pairs where that leaves fewer without one.
  */
 export function between(accounts: Account[], lines: Line[]): (p: Line) => boolean {
-  const own = new Map(accounts.flatMap((a) => (a.iban ? [[a.iban, a.n] as const] : [])));
+  // Accounts in different currencies can have one number
+  const numbers = new Map(accounts.flatMap((a) => (a.iban ? [[a.n, a.iban] as const] : [])));
+  const own = new Set(numbers.values());
   const said = lines.filter((p) => own.has(p.other ?? ""));
-  const names = (p: Line, s: Line) => own.get(p.other ?? "") === s.account;
+  const names = (p: Line, s: Line) => p.other !== undefined && numbers.get(s.account) === p.other;
   const fits = (p: Line, s: Line, both: boolean) => {
     const [there, back] = [names(p, s), names(s, p)];
     return both ? there && back : (there && (back || !s.other)) || (back && !p.other);

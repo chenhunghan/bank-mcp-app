@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.3.0...bank-mcp-app-v0.3.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* a refusal counts as soon as it begins, also when the rest is lost ([#10](https://github.com/chenhunghan/bank-mcp-app/issues/10)) ([8cb19d9](https://github.com/chenhunghan/bank-mcp-app/commit/8cb19d96ecc9f7e96d7cc6ea9a0c7c1f440e6f16))
+
 ## [0.3.0](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.2.0...bank-mcp-app-v0.3.0) (2026-12-25)
 
 

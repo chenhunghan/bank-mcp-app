@@ -71,13 +71,14 @@ export class Setup {
     return this.place.alone(async () => {
       if (id) return this.look({ ...found, back, id }, back, still);
       if (this.busy()) return "busy";
-      if (still()) this.store.setNote("app", { ...found, back });
+      this.store.whole(() => still() && this.store.setNote("app", { ...found, back }));
       return "which";
     });
   }
   /** Enable Banking doesn't take the application any more: makes room for a new one. What's saved stays. */
   restart(): void {
     this.store.whole(() => {
+      for (const session of this.sessions()) this.mark("unended", session, true);
       for (const b of this.store.banks()) this.store.changeBank(b.n, (bank) => void delete bank.session);
       this.store.setNote("app", undefined);
       this.store.setNote("refused", undefined);
@@ -86,8 +87,11 @@ export class Setup {
   }
   /** Begins something that ends with saving. Says then whether everything was deleted meanwhile, maybe by another process. */
   private round(): () => boolean {
-    const now = this.store.note("round") ?? randomId();
-    if (!this.store.note("round")) this.store.setNote("round", now);
+    const now = this.store.whole(() => {
+      const round = this.store.note("round") ?? randomId();
+      this.store.setNote("round", round);
+      return round;
+    });
     return () => this.store.note("round") === now;
   }
   /** Looks again at the application that we have; `typed`: the person says which one the key is for. */
@@ -106,11 +110,15 @@ export class Setup {
       if (typeof active !== "boolean" || typeof environment !== "string") throw new Unexpected("an application without its state");
       if (environment !== "PRODUCTION") return "sandbox";
       const fits = [back, app.back].find((url) => Array.isArray(listed) && listed.includes(url));
-      if (this.busy() && !sameApp(this.store.note("app"), app)) return "busy";
-      if (still()) {
-        this.store.setNote("app", { ...app, back: fits ?? back });
-        this.store.setNote("refused", undefined);
-      }
+      const busy = this.store.whole(() => {
+        if (this.busy() && !sameApp(this.store.note("app"), app)) return true;
+        if (still()) {
+          this.store.setNote("app", { ...app, back: fits ?? back });
+          this.store.setNote("refused", undefined);
+        }
+        return false;
+      });
+      if (busy) return "busy";
       return !fits ? "address" : active ? "active" : "inactive";
     } catch (err) {
       if (err instanceof Refused) return err.why === "app" ? "unknown" : "silent";
@@ -139,9 +147,11 @@ export class Setup {
     const url = URL.parse(String(answer["url"]));
     // The person's browser is sent there, so it must be a real address
     if (url?.protocol !== "https:") throw new Unexpected("no address of the bank's page");
-    if (!still()) return false;
-    this.store.setNote("open", { bank: name, needs: choice.needs, state, url: url.href, ends, until: this.now() + OPEN_MS });
-    return true;
+    return this.store.whole(() => {
+      if (!still()) return false;
+      this.store.setNote("open", { bank: name, needs: choice.needs, state, url: url.href, ends, until: this.now() + OPEN_MS });
+      return true;
+    });
   }
 
   private open(): Open | undefined {
@@ -156,45 +166,84 @@ export class Setup {
 
   /** Ends it with what the bank's page gave. The same again only says how it went. */
   async finish(back: URLSearchParams, visitor: Visitor): Promise<Ended> {
-    const open = this.open();
+    const code = back.get("code");
+    const { open, app } = this.claim(back.get("state") ?? "", code);
     if (!open) return "nothing";
     if (!same(back.get("state") ?? "", open.state)) return "other";
-    const code = back.get("code");
     if (open.used) return (await this.finishing) ?? (open.outcome as Ended | undefined) ?? "failed";
-    this.store.setNote("open", { ...open, used: true });
-    if (!code) return this.outcome(open.state, back.get("error") === "access_denied" ? "no" : "failed");
-    this.finishing = this.trade(open, code, visitor).then((ended) => this.outcome(open.state, ended));
+    if (!code || !app) return this.outcome(open.state, back.get("error") === "access_denied" ? "no" : "failed");
+    this.finishing = this.trade(open, app, code, visitor).then((ended) => this.outcome(open.state, ended));
     return this.finishing.finally(() => (this.finishing = undefined));
   }
+  /** The one that's open, as it was before: used now, if it's this one. With the application, when a code goes out: that's noted in the same step, so whoever deletes everything knows of it. */
+  private claim(state: string, code: string | null): { open?: Open; app?: Known } {
+    return this.store.whole(() => {
+      const open = this.open();
+      if (!open || open.used || !same(state, open.state)) return { open };
+      this.store.setNote("open", { ...open, used: true });
+      if (!code || this.registered() !== "yes") return { open };
+      this.mark("trying", open.state, true);
+      return { open, app: this.known() };
+    });
+  }
   private outcome(state: string, outcome: Ended): Ended {
-    const now = this.store.note("open");
-    if (now?.state === state) this.store.setNote("open", { ...now, outcome });
+    this.note(state, { outcome });
     return outcome;
   }
+  private note(state: string, more: Pick<Open, "outcome" | "left">): void {
+    this.store.whole(() => {
+      const now = this.store.note("open");
+      if (now?.state === state) this.store.setNote("open", { ...now, ...more });
+    });
+  }
 
-  private async trade(open: Open, code: string, visitor: Visitor): Promise<Ended> {
+  private async trade(open: Open, app: Known, code: string, visitor: Visitor): Promise<Ended> {
     try {
-      const app = this.known();
-      const session = readSession(await this.place.alone(() => this.bank.session(app, code, presenceOf(visitor, open.needs))));
-      // Everything was deleted, or another one was started, or another key was given, while the bank answered
-      const wanted = this.store.note("open")?.state === open.state && sameApp(this.store.note("app"), app);
-      if (!wanted || !session.accounts.length) {
+      const { session, wanted, saved } = await this.place.alone(async () => {
+        const session = readSession(await this.bank.session(app, code, presenceOf(visitor, open.needs)));
+        return { session, ...this.came(open, app, session, visitor) };
+      });
+      if (!saved) {
         await this.end(app, session.id);
         return !wanted ? "failed" : session.business ? "business" : "none";
       }
-      const { n, before } = this.store.connected({ name: open.bank, session: session.id, until: session.until ?? open.ends, needs: open.needs }, session.accounts);
       // One consent for each bank is enough
-      if (before) await this.end(app, before);
-      await this.sync.begin(n, true, visitor);
+      if (saved.before && !(await this.end(app, saved.before))) this.note(open.state, { left: true });
+      void this.sync.run().catch(() => undefined);
       return "done";
     } catch (err) {
+      // Without a clear no, the bank may have given one that never got here
+      if (err instanceof Refused && err.why !== "silent" && err.why !== "bank") this.mark("trying", open.state, false);
       // Sending the code again could only fail: the person starts again
       return err instanceof Refused && err.why === "unlinked" ? "none" : err instanceof Refused && err.why === "silent" ? "silent" : "failed";
     }
   }
 
+  /**
+   * Saves a consent, if it's still wanted, together with the plan to fetch all
+   * history, so that no page is asked for or taken in between: what was on its
+   * way belongs to the old one. Otherwise it has to be ended.
+   */
+  private came(open: Open, app: Known, session: ReturnType<typeof readSession>, visitor: Visitor): { wanted: boolean; saved?: { before: string | undefined } } {
+    return this.store.whole(() => {
+      // Everything was deleted, or another one was started, or another key was given, while the bank answered
+      const wanted = this.store.note("open")?.state === open.state && sameApp(this.store.note("app"), app);
+      const deleted = !this.store.note("trying")?.includes(open.state);
+      this.mark("trying", open.state, false);
+      if (!wanted || !session.accounts.length) {
+        if (!deleted) this.mark("unended", session.id, true);
+        return { wanted };
+      }
+      const { n, before } = this.store.connected({ name: open.bank, session: session.id, until: session.until ?? open.ends, needs: open.needs }, session.accounts);
+      // Before anyone else can delete everything, who then has to know of it
+      if (before) this.mark("unended", before, true);
+      this.sync.first(n, visitor);
+      return { wanted, saved: { before } };
+    });
+  }
+
   /** The person wants the newest, at our page. */
-  refresh = (n: number, visitor: Visitor): Promise<boolean> => this.sync.begin(n, false, visitor);
+  refresh = (n: number, visitor: Visitor): Promise<boolean> => this.sync.begin(n, visitor);
 
   /** Until nothing is on its way that would be lost */
   async idle(): Promise<void> {
@@ -205,26 +254,37 @@ export class Setup {
 
   /** True when Enable Banking says that the consent has ended. It's asked once. */
   private async end(app: Known, session: string): Promise<boolean> {
-    try {
-      await this.place.alone(() => this.bank.end(app, session));
-      return true;
-    } catch (err) {
-      return err instanceof Refused && err.why === "ended";
-    }
+    const ended = await this.place.alone(() => this.bank.end(app, session)).then(() => true, (err: unknown) => err instanceof Refused && err.why === "ended");
+    if (ended) this.mark("unended", session, false);
+    return ended;
   }
-  /** Ends a bank's consent, and forgets everything from it: that at once, whatever Enable Banking says. */
-  async disconnect(n: number): Promise<boolean> {
-    const session = this.store.banks().find((b) => b.n === n)?.session;
-    this.store.forgetBank(n);
-    return !session || this.end(this.known(), session);
+  /** Notes which consents may go on at Enable Banking though nothing here uses them: always in the step that stops using them. */
+  private mark(what: "unended" | "trying", id: string, on: boolean): void {
+    this.store.whole(() => {
+      const ids = [...(this.store.note(what) ?? []).filter((other) => other !== id), ...(on ? [id] : [])];
+      this.store.setNote(what, ids.length ? ids : undefined);
+    });
   }
-  /** Ends every consent, and deletes everything, the key too. */
+  private sessions = (): string[] => this.store.banks().flatMap((b) => b.session ?? []);
+  /** Ends a bank's consent, and forgets everything from it: that at once, whatever Enable Banking says. Not when another bank has the number by now: `name` says which one is meant. */
+  async disconnect(n: number, name?: string): Promise<boolean> {
+    const gone = this.store.forgetBank(n, name, ({ session }) => {
+      if (!session) return undefined;
+      this.mark("unended", session, true);
+      return { session, app: this.known() };
+    });
+    return !gone || this.end(gone.app, gone.session);
+  }
+  /** Ends every consent, and deletes everything, the key too. Also those that weren't confirmed before: they're asked for once more. False when it isn't certain that all have ended. */
   async deleteAll(): Promise<boolean> {
-    const sessions = this.store.banks().flatMap((b) => b.session ?? []);
-    const app = sessions.length ? this.known() : undefined;
-    this.store.forgetAll();
-    let fine = true;
-    for (const session of sessions) if (app && !(await this.end(app, session))) fine = false;
+    const { sessions, app, trying } = this.store.forgetAll(() => ({
+      sessions: new Set([...(this.store.note("unended") ?? []), ...this.sessions()]),
+      app: this.registered() === "yes" ? this.known() : undefined,
+      trying: this.store.note("trying"),
+    }));
+    // One that's just coming can't be ended yet, and only its own try will know of it
+    let fine = !trying;
+    for (const session of sessions) if (!app || !(await this.end(app, session))) fine = false;
     return fine;
   }
 }

@@ -155,12 +155,14 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
   const ended = (how: Ended): Response => {
     const again = end(go(at("banks"), w.startAgain));
     switch (how) {
-      case "done":
+      case "done": {
+        const open = store.note("open");
         return show({
-          title: w.done(store.note("open")?.bank ?? ""),
+          title: w.done(open?.bank ?? ""),
           above: TICK,
-          body: ask.home?.assistants ? `<p>${w.doneFetching} ${w.doneNext}</p>${end(go(ask.home.assistants, w.connectOne))}` : `<p>${w.doneFetching} ${w.doneAsk}</p><p class="say">${w.example}</p>${settings ? end(settings) : ""}`,
+          body: `${open?.left ? `<p class="warn">${w.oldNotEnded}</p>` : ""}${ask.home?.assistants ? `<p>${w.doneFetching} ${w.doneNext}</p>${end(go(ask.home.assistants, w.connectOne))}` : `<p>${w.doneFetching} ${w.doneAsk}</p><p class="say">${w.example}</p>${settings ? end(settings) : ""}`}`,
         });
+      }
       case "none":
         return show({ title: w.noneTitle, status: 409, body: `<p>${w.noneMore}</p>${end(go(at("link"), w.linkMore), quiet(at("banks"), w.startAgain))}` });
       case "business":
@@ -233,11 +235,13 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       }
       case "disconnect": {
         const bank = bankOf(sent.get("n"));
-        return bank ? gone(w.disconnected(bank.name), await setup.disconnect(bank.n)) : to(ask.to(""));
+        // A number is used again: on a page that was open for long, it can be another bank's by now
+        return bank && bank.name === sent.get("bank") ? gone(w.disconnected(bank.name), await setup.disconnect(bank.n, bank.name)) : to(ask.to(""));
       }
       case "delete": {
-        const there = w.alsoThereMore(id());
-        return gone(w.deleted, await setup.deleteAll(), detail(w.alsoThere, `${there}${ask.home ? ` ${ask.home.deletedMore}` : ""}`));
+        const app = id();
+        const confirmed = await setup.deleteAll();
+        return gone(w.deleted, confirmed, detail(w.alsoThere, `${w.alsoThereMore(confirmed, app)}${ask.home ? ` ${ask.home.deletedMore}` : ""}`));
       }
     }
 
@@ -265,7 +269,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
     }
     const bank = bankOf(ask.query.get("n"));
     if (bank && wanted === "bank") return one(bank);
-    if (bank && wanted === "disconnect") return sure(w.disconnectWho(bank.name), w.disconnectWhy, "disconnect", w.disconnect, at("bank", { n: String(bank.n) }), { n: String(bank.n) });
+    if (bank && wanted === "disconnect") return sure(w.disconnectWho(bank.name), w.disconnectWhy, "disconnect", w.disconnect, at("bank", { n: String(bank.n) }), { n: String(bank.n), bank: bank.name });
     return all();
   } catch (err) {
     if (err instanceof Refused && err.why === "app") return refused();

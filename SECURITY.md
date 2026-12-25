@@ -21,7 +21,7 @@ Problems at a bank, Enable Banking, Cloudflare, GitHub or an assistant belong wi
 - **Whose accounts.** Only someone who can open this program's pages can start a permission. What comes back from the bank's page is taken only if it carries the secret (`state`) of the one that's open, within 20 minutes, and once. So nobody can put their own account on your server, or finish something you didn't start.
 - What the bank's page sends back is a code that works once, and only together with your application's private key. It goes through your browser, whose history keeps the address. It has been used by then.
 - **You can end it** on this program's pages, and also at [Enable Banking](https://enablebanking.com/data-sharing-consents/), even if this program is gone. If Enable Banking doesn't confirm it, the page says so.
-- **One thing can't be ruled out:** the program stops after the bank has said yes and before that's saved. Then a permission exists that this program doesn't know of. It's no use to anyone without your key. End it at Enable Banking.
+- **One thing can't be ruled out:** the program stops after the bank has said yes and before that's saved. Then a permission exists that this program doesn't know of. It's no use to anyone without your key. End it at Enable Banking. **Delete everything** says so too, unless all that was asked for is confirmed to have ended.
 
 ## Your key
 
@@ -40,7 +40,7 @@ Your registration at Enable Banking has a private key, which signs each request.
 | What | Until |
 | --- | --- |
 | The private key, and the application's id | **Delete everything** |
-| The permission's id and end | You disconnect the bank, or it ends |
+| The permission's id and end | It has ended, and Enable Banking has confirmed that. If it doesn't: **Delete everything**, which asks once more |
 | Accounts: number, name given by the bank, balances | You disconnect the bank |
 | Payments: day, amount, the other side's name and account number, message, reference, kind | You disconnect the bank |
 | When each account was last asked for | It's replaced |

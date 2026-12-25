@@ -33,7 +33,7 @@ One thing is unclear. The same terms forbid using it
 
 > through the use of bots, spiders, web crawlers, indexing agents, or other automated devices or mechanisms
 
-They don't say whether an assistant that looks something up for you is one. That's why this program asks your bank only when you ask your assistant something, or press a button: never on a schedule. Enable Banking could still see it differently, and close your registration. Decide for yourself.
+They don't say whether an assistant that looks something up for you is one. This program does nothing by itself: it asks your bank only when your assistant asks it something, or you press a button. That can also be a routine that you've set up in your assistant. A routine is closer to such a device than a question is. Enable Banking could see either as one, and close your registration. You decide.
 
 ## What may not work yet
 
@@ -124,9 +124,11 @@ At the end your bank sends you to a page that can't open. That's how it should b
 
 All sums are worked out by the program, not by the assistant. Every answer says how old it is, and what's missing in it.
 
+**Without being asked:** assistants are told to be proactive: to look on their own, without asking you first, to tell you of a low balance, a double payment, a price that went up or a payment due soon, and to offer a routine, such as a weekly look at your spending. Once or twice a day is enough.
+
 **How far back:** many banks give their whole history only for about an hour after you've signed in there, and later about 90 days. So the program fetches everything it can right then, and keeps it.
 
-**How fresh:** many banks answer only about 4 times a day unless they're told that you're there. Payments are fetched again when you ask something and the last time was over 3 hours ago. On Cloudflare, **Settings** → **Bank** → your bank → **Fetch the newest now** gets them at once.
+**How fresh:** many banks answer only about 4 times a day unless they're told that you're there. Payments are fetched again when your assistant asks something and the last time was over 3 hours ago, and at most 4 times in 24 hours. On Cloudflare, **Settings** → **Bank** → your bank → **Fetch the newest now** gets them at once.
 
 ## What's kept
 

@@ -48,7 +48,7 @@ export async function ownPages(request: Request, env: Env): Promise<Response> {
   // Used, so it stays open. Not when it was just closed
   if (form?.get("action") === "close") return res;
   const headers = new Headers(res.headers);
-  headers.append("Set-Cookie", await openFor(env, pass.last));
+  headers.append("Set-Cookie", await openFor(env, pass));
   return new Response(res.body, { status: res.status, headers });
 }
 
@@ -68,9 +68,10 @@ async function passOf(request: Request, env: Env): Promise<Pass | undefined> {
   const pass = keys.verify<Pass>(COOKIE, readCookie(request, COOKIE));
   return pass && pass.until > Date.now() && pass.pin === keys.fingerprint(env.OWNER_PIN ?? "") && pass.round === (await mine(env).settingsRound()) ? pass : undefined;
 }
-async function openFor(env: Env, last: number): Promise<string> {
+/** `round`: the one that was looked at. The settings may have been closed since, in another browser */
+async function openFor(env: Env, { round, last }: Pick<Pass, "round" | "last">): Promise<string> {
   const keys = await keysOf(env);
-  const pass: Pass = { round: await mine(env).settingsRound(), pin: keys.fingerprint(env.OWNER_PIN ?? ""), until: Math.min(Date.now() + OPEN_MS, last), last };
+  const pass: Pass = { round, pin: keys.fingerprint(env.OWNER_PIN ?? ""), until: Math.min(Date.now() + OPEN_MS, last), last };
   return cookie(COOKIE, keys.sign(COOKIE, pass), Math.max(1, Math.floor((pass.until - Date.now()) / 1000)));
 }
 
@@ -83,7 +84,7 @@ async function enter(request: Request, v: View, form: URLSearchParams): Promise<
   const to = String(form.get("to") ?? "");
   const answer = await mine(env).checkPin(String(form.get("pin") ?? ""), addressOf(request));
   if (!answer.ok) return pinPage(v, to, answer);
-  return new Response(null, { status: 303, headers: { Location: OWN.test(to) ? to : "/settings", "Set-Cookie": await openFor(env, Date.now() + LONGEST_MS), "Cache-Control": "no-store" } });
+  return new Response(null, { status: 303, headers: { Location: OWN.test(to) ? to : "/settings", "Set-Cookie": await openFor(env, { round: await mine(env).settingsRound(), last: Date.now() + LONGEST_MS }), "Cache-Control": "no-store" } });
 }
 
 function pinPage(v: View, to: string, refused?: Exclude<PinAnswer, { ok: true }>): Response {

@@ -9,6 +9,8 @@ export interface Place {
   send: Send;
   /** Waits until nothing else asks the bank for anything, runs, and lets go. */
   alone<T>(run: () => Promise<T>): Promise<T>;
+  /** Between two requests of one run, so that someone who waits gets a turn. Missing where they come in turn anyway */
+  turn?(): Promise<void>;
   /** How many requests one run may make before it has to go on in a new one, and how to ask for that. Without it, it goes on by itself. */
   runs?: { most: number; again: (ms: number) => void };
 }

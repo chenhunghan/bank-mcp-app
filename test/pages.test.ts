@@ -66,6 +66,24 @@ describe("the bank's answer", () => {
     expect(setup.waiting()).toBeUndefined();
   });
 
+  test("the button on an old page doesn't disconnect another bank that has the same number by now", async () => {
+    const { bank, get, send, store } = await opened();
+    const connect = async (name: string) => {
+      await send({ action: "start", bank: name });
+      return send({ action: "finish", address: bank.allowAt((await get("go")).headers.get("Location")!) });
+    };
+    await send(fileForm(bank.register(RETURN_ADDRESS)));
+    await connect("Danske Bank");
+    const page = await (await get("?show=disconnect&n=1")).text();
+    const form = Object.fromEntries([.../<form[^]*?value="disconnect"[^]*?<\/form>/.exec(page)![0].matchAll(/name="([^"]+)" value="([^"]*)"/g)].map(([, name, value]) => [name!, value!]));
+    expect(heading(await (await send(form)).text())).toBe(BANK_WORDS.en.disconnected("Danske Bank"));
+    await connect("OP");
+    expect(store.banks()).toMatchObject([{ n: 1, name: "OP" }]);
+    // One from before the update says only the number
+    for (const old of [form, { action: "disconnect", n: "1" }]) expect((await send(old)).status).toBe(303);
+    expect(store.banks()).toMatchObject([{ n: 1, name: "OP", session: expect.any(String) }]);
+  });
+
   test("other sites can't send anything here, and never learn the page's address", async () => {
     const { bank, send, store, first } = await opened();
     const res = await send(fileForm(bank.register(RETURN_ADDRESS)), "https://evil.example");

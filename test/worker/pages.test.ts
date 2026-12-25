@@ -231,7 +231,7 @@ describe("a bank is connected only by the owner", () => {
     await at.connectBank();
     const client = await at.assistant();
     await until("everything to be fetched", async () => (await call(client, "bank_payments")).startsWith(at.bank.all));
-    await at.send("/bank", { action: "disconnect", n: "1" });
+    await at.send("/bank", { action: "disconnect", n: "1", bank: "Danske Bank" });
     expect(await call(client, "bank_payments")).toContain("No bank is connected yet");
     expect(await title(at.get("/bank"))).toBe(w.yourBanksNone);
     await at.send("/bank", { action: "delete" });
@@ -284,6 +284,22 @@ describe("the PIN", () => {
     const elsewhere = new Map(at.cookies);
     await at.send("/settings", { action: "close" });
     for (const [name, value] of elsewhere) at.cookies.set(name, value);
+    expect(heading(await (await at.get("/settings")).text())).toBe("Enter your PIN");
+  });
+
+  test("nor does a page that was on its way when they were closed open them again", async () => {
+    const at = await server();
+    await at.registers();
+    const go = at.bank.hold(/^\/application$/);
+    const asked = at.bank.asks(/^\/application$/).length;
+    const page = at.send("/bank", { action: "look" });
+    await until("Enable Banking to be asked", () => at.bank.asks(/^\/application$/).length > asked);
+    // In another browser
+    const post = (form: Record<string, string>, cookie = "") => fetch(`${at.origin}/settings`, { method: "POST", redirect: "manual", headers: { Origin: at.origin, Cookie: cookie, "Accept-Language": "en" }, body: new URLSearchParams(form) });
+    const cookie = (await post({ pin: PIN, to: "/settings" })).headers.getSetCookie()[0]!.split(";")[0]!;
+    expect(heading(await (await post({ action: "close" }, cookie)).text())).toBe(WORDS.en.settingsClosed);
+    go();
+    await page;
     expect(heading(await (await at.get("/settings")).text())).toBe("Enter your PIN");
   });
 

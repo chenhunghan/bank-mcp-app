@@ -30,7 +30,7 @@ What this program relies on, and where each fact comes from. Read in December 20
 - `GET /application`: whether it's active, its environment and return addresses. The pages check these. It also says its name and description (S).
 - `GET /aspsps?country=FI`: the banks, how long a consent can last, and which headers about the person each needs.
 - `POST /auth` gives the address of the bank's page. `POST /sessions` trades the code for a consent with its accounts. `DELETE /sessions/{id}` ends it.
-- `GET /accounts/{uid}/balances`, `GET /accounts/{uid}/transactions`. An account's `uid` is new at each consent. `identification_hash` stays the same.
+- `GET /accounts/{uid}/balances`, `GET /accounts/{uid}/transactions`. An account's `uid` is new at each consent. `identification_hash` stays the same, but it's based on the account's number, and Enable Banking says that not every one is an account's own. So accounts are told apart by their number and currency too.
 - Transactions come in pages with a `continuation_key`. **A page can be empty and still not be the last.**
 - `entry_reference` is a payment's lasting mark, but banks may leave it out or change it. That's why merging goes by day and amount (`src/merge.ts`).
 - Errors have a name in `error`. Go by that, not by the status.
@@ -51,7 +51,7 @@ What this program relies on, and where each fact comes from. Read in December 20
 - Headers that begin with `Psu-` say that the person is there, and then that limit doesn't apply. All that a bank needs, or none: a part of them is an error (`PSU_HEADER_NOT_PROVIDED`). "If the application itself triggers data fetching … no PSU headers should be provided. If a user triggers the data fetching …, the PSU headers of that user should be included."
 - Long history is there for about an hour after the consent. Later, many banks give 90 days. `strategy=longest` asks for as much as there is.
 
-**Why a question through an assistant has no such headers.** The person did ask. But what reaches this program comes from the assistant's company: its address, not the person's, and no browser. Sending that would be false, and leaving something out isn't allowed. Remembering the address from an earlier visit would be false too. So a question counts as "not there", and the program is built for four times a day.
+**Why a question through an assistant has no such headers.** The person did ask. But what reaches this program comes from the assistant's company: its address, not the person's, and no browser. Sending that would be false, and leaving something out isn't allowed. Remembering the address from an earlier visit would be false too. So a question counts as "not there", a routine's even more so, and the program is built for four times a day.
 
 ## Payments that haven't happened yet (D)
 

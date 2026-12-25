@@ -60,12 +60,15 @@ export function tryLock(file: string): { release(): void } | undefined {
   return { release: () => db.close() };
 }
 
+/** How long someone who waits looks away at most */
+const LOOK_MS = 80;
+
 /** Waits for the lock, runs, and lets go. */
 export async function locked<T>(file: string, run: () => Promise<T>, waitMs = 60_000): Promise<T> {
   let lock = tryLock(file);
   for (const end = Date.now() + waitMs; !lock; lock = tryLock(file)) {
     if (Date.now() > end) throw new Tell("Another assistant on this computer has been asking the bank for a while. Try again in a minute.");
-    await delay(40 + Math.random() * 40);
+    await delay((LOOK_MS / 2) * (1 + Math.random()));
   }
   try {
     return await run();
@@ -151,4 +154,5 @@ export const thisComputer = (folder: string): Place => ({
   knowsVisitor: false,
   send,
   alone: (run) => locked(join(folder, "bank.lock"), run),
+  turn: () => delay(LOOK_MS + 20),
 });

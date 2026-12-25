@@ -2,7 +2,9 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, test } from "vitest";
 import { createServer, MOST_CHARACTERS, type WayIn } from "../src/server.js";
 import { UNSEEN } from "../src/reports.js";
+import { LIMITS } from "../src/sync.js";
 import { addDays, addMonths, dayOf, money } from "../src/units.js";
+import { museGuide } from "../src/worker/muse.js";
 import { SALARY_ACCOUNT, SAVINGS_ACCOUNT } from "./emulator/payments.js";
 import { call, connected, later, parts } from "./support/setup.js";
 
@@ -229,6 +231,51 @@ describe("the tools", () => {
     expect(after).toMatch(/As of \d{4}-\d\d-\d\d \d\d:\d\d\./);
     expect(store.banks()[0]!.session).toBeUndefined();
     expect(await tell("bank_connect")).toContain("The consent at “Danske Bank” has ended.");
+  });
+
+  test("before anything has come from the bank, no answer says that there's nothing", async () => {
+    const { tell, bank, pass, store } = await ready({ before: (b) => (b.instead = (h) => (/^\/accounts\//.test(h.path) ? { status: 500, body: '{"error":"ASPSP_ERROR"}' } : undefined)) });
+    expect(await tell("bank_accounts")).toMatch(/current account: balance not fetched yet\n[^]*savings account: balance not fetched yet\nNot everything has been fetched yet\./);
+    for (const [tool, args] of [["bank_payments"], ["bank_spending"], ["bank_recurring"], ["bank_paid", { amount: 10 }]] as const) expect(await tell(tool, args), tool).toContain("Not all payments of #1 have been fetched yet.");
+    expect(await tell("bank_upcoming")).toMatch(/^Which payments are on the way isn't known yet\./);
+    // Also when the newest consent leaves one out, whose payments never came
+    for (const a of store.accounts()) store.changeAccount(a.n, (c) => void (c.current = false));
+    expect(await tell("bank_upcoming")).toMatch(/^Which payments are on the way isn't known yet\./);
+    for (const a of store.accounts()) store.changeAccount(a.n, (c) => void (c.current = true));
+    // It gave them, and there are none
+    bank.instead = () => undefined;
+    for (const a of bank.accounts) a.payments = a.payments.filter((p) => !p.status);
+    pass(1);
+    expect(await tell("bank_upcoming")).toMatch(/^The bank gave no payments that are on the way\./);
+  });
+
+  test("a rent isn't said to have stopped when only the consent has ended", async () => {
+    const { tell, bank, pass, now } = await ready();
+    for (const s of bank.sessions.values()) s.ended = "EXPIRED_SESSION";
+    pass(24 * 64);
+    const answer = await tell("bank_recurring", { search: "kotipesä" });
+    expect(answer).toContain("consent has ended");
+    expect(answer).toMatch(/^1 recurring payment,/);
+    expect(answer).not.toContain("Didn't come when they were due");
+    const next = /next about ([\d-]+)/.exec(answer)?.[1] ?? "";
+    expect(next >= dayOf(now())).toBe(true);
+    expect(await tell("bank_upcoming")).toContain(`about ${next}: “KOTIPESÄ ASUNNOT OY”`);
+  });
+
+  test("assistants are told to be proactive, how often is enough, and what's never known", async () => {
+    const { client } = await ready();
+    const instructions = client.getInstructions() ?? "";
+    for (const text of [instructions, museGuide("https://bank.example")]) {
+      expect(text).toMatch(/be proactive/i);
+      expect(text).toMatch(/on your own initiative, without asking first/);
+      expect(text).toMatch(/offer (?:the user )?a routine/i);
+      expect(text).not.toMatch(/never (?:on a schedule|in a routine)|only when the (?:user|person) (?:has )?(?:just )?ask/i);
+      // The numbers are those that the program goes by
+      expect(text).toContain(`${LIMITS.freshMs / 3_600_000} hours`);
+      expect(text).toContain(`${LIMITS.perDay} times in 24 hours`);
+      expect(text).toContain("Never say that something is unpaid or that nothing is due");
+    }
+    expect(/^Be proactive.*$/m.exec(instructions)![0].split(" ").length).toBeLessThanOrEqual(60);
   });
 
   test("a fault isn't shown with its own words, which could hold somebody's data", async () => {

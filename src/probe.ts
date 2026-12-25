@@ -111,8 +111,8 @@ export async function probe(store: Store, place: Place, print: (line: string) =>
     await step("balances", () => bank.balances(known, a.uid), (answer) => [`  Balances of the types ${[...new Set(readBalances(answer).map((b) => b.type))].join(", ") || "none"}`]);
     await step("payments of the last 30 days", () => bank.transactions(known, a.uid, { from: addDays(today, -30) }), (answer) => {
       const { unread } = readPayments(answer);
-      if (unread) fine = false;
-      return [...payments(answer, today, a.iban), `  Couldn't be read: ${about(unread)}`];
+      if (unread.length) fine = false;
+      return [...payments(answer, today, a.iban), `  Couldn't be read: ${about(unread.length)}`];
     });
     if (i === 0) await step("scheduled payments of the next 60 days", () => bank.transactions(known, a.uid, { from: today, to: addDays(today, 60), status: "SCHD" }), (answer) => payments(answer, today, a.iban));
     const saved = store.payments(a.n);

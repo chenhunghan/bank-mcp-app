@@ -8,6 +8,8 @@ import type { Why } from "./bank/client.js";
 import type { Balance, PageOfPayments, Payment } from "./bank/read.js";
 import type { Database, Row } from "./database.js";
 import type { Keys } from "./keys.js";
+import { merge, stillUnread, union } from "./merge.js";
+import { dayOf } from "./units.js";
 
 /** A bank that the person gave a consent for */
 export interface Bank {
@@ -50,8 +52,10 @@ export interface Account {
   paymentsAt?: number;
   /** The days whose payments are all here, as far as the bank gave them. Oldest first, never touching */
   covered: Period[];
-  /** How many payments of the last fetch couldn't be read */
-  unread: number;
+  /** The long history, which comes only right after a consent, isn't all here */
+  cutOff?: true;
+  /** The days of payments that couldn't be read, so that they aren't here. "" when that can't be read either */
+  unread: string[];
   /** When it was fetched without the person being there, in the last 24 hours */
   asked: number[];
   /** Why the last fetch failed */
@@ -67,10 +71,13 @@ export interface Item {
   key?: string;
   pages: number;
   tries: number;
+  /** Too late for it after this. Missing in those from up to 0.2.0: then the job's */
+  until?: number;
 }
 /** What's being fetched now. It's saved, so that it can go on after a stop. */
 export interface Job {
   id: string;
+  /** When it's too late for all of it */
   until: number;
   items: Item[];
 }
@@ -88,6 +95,8 @@ export interface Open {
   /** Whether something came back. It's good once, so it's noted before it's sent on */
   used?: true;
   outcome?: string;
+  /** Enable Banking didn't confirm that the consent which this one replaces has ended */
+  left?: true;
 }
 
 interface Notes {
@@ -98,9 +107,31 @@ interface Notes {
   refused: number;
   /** Goes when everything is deleted, or begun anew. What was on its way then isn't saved: setup.ts */
   round: string;
+  /** Consents that Enable Banking hasn't said to have ended. Written before it's asked, as everything may be deleted meanwhile */
+  unended: string[];
+  /** Tries whose code was sent, and whose consent isn't known yet, or never will be: no answer came, or the program stopped */
+  trying: string[];
 }
 
+/** Up to 0.2.0 it was only how many there are */
+const unreadOf = ({ unread }: { unread: string[] | number }): string[] => (Array.isArray(unread) ? unread : Array<string>(Number(unread) || 0).fill(""));
 const month = (day: string): string => day.slice(0, 7);
+
+/** Which account each of a new consent's was before. By its number and currency too, as another one's history could take the place of the saved one. */
+function knownAgain<F extends Pick<Account, "hash" | "iban" | "currency">>(known: Account[], found: F[]): Map<F, Account> {
+  const again = new Map<F, Account>();
+  const exact = (a: Account, f: F) => a.hash === f.hash && a.iban === f.iban && a.currency === f.currency;
+  // A bank may leave out the one or the other
+  const fits = (a: Account, f: F) => a.hash === f.hash && (["iban", "currency"] as const).every((key) => !a[key] || !f[key] || a[key] === f[key]);
+  for (const alike of [exact, fits]) {
+    const [accounts, others] = [known.filter((a) => ![...again.values()].includes(a)), found.filter((f) => !again.has(f))];
+    for (const f of others) {
+      const [a, ...more] = accounts.filter((a) => alike(a, f));
+      if (a && !more.length && others.filter((o) => alike(a, o)).length === 1) again.set(f, a);
+    }
+  }
+  return again;
+}
 
 export class Store {
   constructor(
@@ -112,7 +143,23 @@ export class Store {
     db.run("CREATE TABLE IF NOT EXISTS accounts (n INTEGER PRIMARY KEY, sealed TEXT NOT NULL)");
     db.run("CREATE TABLE IF NOT EXISTS months (account INTEGER NOT NULL, month TEXT NOT NULL, sealed TEXT NOT NULL, PRIMARY KEY (account, month)) WITHOUT ROWID");
     db.run("CREATE TABLE IF NOT EXISTS pages (n INTEGER PRIMARY KEY, account INTEGER NOT NULL, sealed TEXT NOT NULL)");
-    if (db.version < 1) db.version = 1;
+    if (db.version < 2) this.whole(() => this.from1());
+  }
+  /** Up to 0.2.0 nothing said when a long history had broken off, and pages could be left where nothing looked for them again. */
+  private from1(): void {
+    const fetched = this.note("job")?.items.flatMap((i) => (i.what === "payments" ? i.account : [])) ?? [];
+    for (const { n } of this.accounts()) {
+      if (!fetched.includes(n)) this.settle(n, 0, false);
+      const oldest = this.payments(n)[0]?.day;
+      this.changeAccount(n, (a) => {
+        // A whole one begins with a payment
+        if (!a.covered[0] || (oldest && oldest !== a.covered[0].from)) a.cutOff = true;
+      });
+    }
+    // Nor was it noted that a consent may have come that never got here
+    const open = this.note("open");
+    if (open?.used && (!open.outcome || open.outcome === "silent" || open.outcome === "failed")) this.setNote("trying", [open.state]);
+    this.db.version = 2;
   }
 
   close(): void {
@@ -156,7 +203,7 @@ export class Store {
   private next = (table: "banks" | "accounts"): number => Number(this.db.all(`SELECT coalesce(max(n), 0) + 1 AS n FROM ${table}`)[0]?.["n"]);
 
   banks = (): Bank[] => this.list("banks");
-  accounts = (): Account[] => this.list("accounts");
+  accounts = (): Account[] => this.list<Account>("accounts").map((a) => ({ ...a, unread: unreadOf(a) }));
   account = (n: number): Account | undefined => this.accounts().find((a) => a.n === n);
 
   /** Changes what's there now, and nothing when it's gone. */
@@ -178,8 +225,8 @@ export class Store {
   }
 
   /**
-   * Saves a new consent. An account that was there before is known by its hash, and
-   * keeps its history; one that the new consent leaves out keeps what was saved.
+   * Saves a new consent. An account that was there before is known again, and keeps
+   * its history; one that the new consent leaves out keeps what was saved.
    * Gives the bank's number, and the consent that this one replaces.
    */
   connected(bank: Omit<Bank, "n" | "session"> & { session: string }, found: Pick<Account, "hash" | "uid" | "label" | "kind" | "iban" | "currency">[]): { n: number; before: string | undefined } {
@@ -189,19 +236,27 @@ export class Store {
       this.save("banks", { ...(old?.scheduled && { scheduled: true }), ...bank, n });
       const known = this.accounts().filter((a) => a.bank === n);
       for (const a of known) this.save("accounts", { ...a, current: false });
+      const again = knownAgain(known, found);
       for (const f of found) {
-        const before = known.find((a) => a.hash === f.hash);
-        const fresh: Omit<Account, keyof typeof f | "current"> = { n: this.next("accounts"), bank: n, balances: [], waiting: [], covered: [], unread: 0, asked: [] };
+        const before = again.get(f);
+        const fresh: Omit<Account, keyof typeof f | "current"> = { n: this.next("accounts"), bank: n, balances: [], waiting: [], covered: [], cutOff: true, unread: [], asked: [] };
         const { failed: _, ...rest } = before ?? { ...fresh, failed: undefined };
-        this.save("accounts", { ...rest, ...f, current: true });
+        // What a bank leaves out this time still tells this account from another
+        this.save("accounts", { ...rest, ...f, iban: f.iban ?? before?.iban, currency: f.currency ?? before?.currency, current: true });
       }
       return { n, before: old?.session };
     });
   }
 
-  /** Forgets one bank and everything from it. */
-  forgetBank(n: number): void {
-    this.whole(() => {
+  /** Forgets one bank and everything from it, also a new consent that's just coming. `first` runs in the same step, before that: another process could change something in between. */
+  forgetBank<T>(n: number, name: string | undefined, first: (bank: Bank) => T): T | undefined {
+    const result = this.whole(() => {
+      const bank = this.banks().find((b) => b.n === n);
+      if (!bank || (name !== undefined && bank.name !== name)) return undefined;
+      const result = first(bank);
+      const open = this.note("open");
+      // One that the person is still giving at the bank's page is meant for later
+      if (open?.used && bank.name === open.bank) this.setNote("open", undefined);
       const gone = this.accounts().filter((a) => a.bank === n);
       for (const a of gone) {
         for (const [table, column] of [["accounts", "n"], ["months", "account"], ["pages", "account"]]) this.db.run(`DELETE FROM ${table} WHERE ${column} = ?`, a.n);
@@ -210,14 +265,19 @@ export class Store {
       const job = this.note("job");
       const items = job?.items.filter((i) => !gone.some((a) => a.n === i.account)) ?? [];
       this.setNote("job", job && items.length ? { ...job, items } : undefined);
+      return result;
     });
     this.db.scrub();
+    return result;
   }
-  forgetAll(): void {
-    this.whole(() => {
+  forgetAll<T>(first: () => T): T {
+    const result = this.whole(() => {
+      const result = first();
       for (const table of ["notes", "banks", "accounts", "months", "pages"]) this.db.run(`DELETE FROM ${table}`);
+      return result;
     });
     this.db.scrub();
+    return result;
   }
 
   // Payments
@@ -240,25 +300,34 @@ export class Store {
   addPage(account: number, page: Omit<PageOfPayments, "key">): void {
     this.db.run("INSERT INTO pages (account, sealed) VALUES (?, ?)", account, this.seal(`page ${account}`, page));
   }
-  dropPages(account: number): void {
-    this.db.run("DELETE FROM pages WHERE account = ?", account);
-  }
 
-  /** Puts the fetched pages in their place (merge.ts), and says whether all is well. `merge` gets what was saved and what came. */
-  settle(account: number, at: number, merge: (saved: Payment[], came: Omit<PageOfPayments, "key">, covered: Period[]) => { payments: Payment[]; covered: Period[]; fine: boolean }, complete: boolean): boolean {
+  /**
+   * Puts the fetched pages in their place (merge.ts), and says whether all is well.
+   * `from`: the first day that was asked for, missing for the long history. Nothing
+   * else takes a page away, but for the person: a bank may give it only once.
+   */
+  settle(account: number, at: number, complete: boolean, from?: string): boolean {
     return this.whole(() => {
       const pages = this.db.all("SELECT sealed FROM pages WHERE account = ? ORDER BY n", account).flatMap((row) => this.open<Omit<PageOfPayments, "key">>(`page ${account}`, row) ?? []);
-      this.dropPages(account);
+      if (!complete && !pages.length) return true;
+      this.db.run("DELETE FROM pages WHERE account = ?", account);
       const now = this.account(account);
       if (!now) return true;
-      const came = { booked: pages.flatMap((p) => p.booked), waiting: pages.flatMap((p) => p.waiting), unread: pages.reduce((sum, p) => sum + p.unread, 0) };
-      const { payments, covered, fine } = merge(this.payments(account), came, now.covered);
+      const came = { booked: pages.flatMap((p) => p.booked), waiting: pages.flatMap((p) => p.waiting), unread: pages.flatMap(unreadOf) };
+      const fetched = { booked: came.booked, from, today: dayOf(at), complete };
+      const { payments, covered, fine } = merge(this.payments(account), now.covered, fetched);
       this.savePayments(account, payments);
       this.changeAccount(account, (a) => {
+        if (complete && fine) {
+          // Some that an earlier one brought are older than this one goes, or there were some after all
+          if (from === undefined ? payments.some((p) => p.day < (covered[0]?.from ?? "")) : !a.covered.length && came.booked.length > 0) a.cutOff = true;
+          else if (from === undefined) delete a.cutOff;
+        }
         a.covered = covered;
+        a.unread = stillUnread(a.unread, came.unread, { ...fetched, complete: complete && fine });
+        if (!complete) a.waiting = union(a.waiting, came.waiting);
         if (!complete || !fine) return;
         a.waiting = came.waiting;
-        a.unread = came.unread;
         a.paymentsAt = at;
       });
       if (came.waiting.some((p) => p.status === "SCHD")) this.changeBank(now.bank, (b) => void (b.scheduled = true));

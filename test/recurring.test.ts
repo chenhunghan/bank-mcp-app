@@ -23,6 +23,15 @@ describe("payments that come again", () => {
   test("a yearly premium is known from two payments, and its rise too", () => {
     expect(find([p("2025-03-01", 312.4), p("2026-02-27", 341.2)])).toEqual([{ who: "PALVELU OY", every: "every year", prices: [312.4, 341.2], ended: false, next: "2027-02-27" }]);
   });
+  test("nor when it was due in days that are missing here, though later ones are known", () => {
+    const gap = [{ from: "2023-01-01", to: "2025-01-31" }, { from: "2026-09-01", to: today }];
+    const seen = (...payments: Payment[]) => recurring(payments, today, () => gap).map((r) => [r.every, r.ended, r.next])[0];
+    expect(seen(p("2023-12-28", 300), p("2024-12-28", 300))).toEqual(["every year", false, "2026-12-28"]);
+    // A monthly one would have come since September
+    const monthly = [p("2024-10-10", 9), p("2024-11-10", 9), p("2024-12-10", 9)];
+    expect(recurring(monthly, today, () => gap)[0]).toMatchObject({ every: "every month", ended: true });
+    expect(recurring(monthly, today, () => [gap[0]!, { from: "2026-12-01", to: today }])[0]).toMatchObject({ ended: false });
+  });
   test("two contracts at one company, by their references", () => {
     const found = find(months(12, () => 31.2, "PILVI", { reference: "1" }), months(12, () => 15.3, "PILVI", { reference: "2" }));
     expect(found.map((f) => f.prices)).toEqual([[31.2], [15.3]]);
@@ -35,6 +44,18 @@ describe("payments that come again", () => {
     expect(find(months(12, () => 30).slice(0, 8))).toMatchObject([{ ended: true }]);
     // Ten days late isn't an end
     expect(find([p("2026-09-13", 5), p("2026-10-13", 5), p("2026-11-13", 5)])).toMatchObject([{ ended: false }]);
+  });
+  test("nor is it one when nobody has looked since: the next is the first that's still to come", () => {
+    const rent = months(8, () => 890).map((x) => ({ ...x, day: addMonths(x.day, -4) }));
+    const [last, ...later] = ["2026-08-10", "2026-09-10", "2026-12-10", "2027-01-10"];
+    const seen = (known: string) => recurring(rent, today, () => [{ from: "2025-01-01", to: known }]).map((r) => [r.last.day, r.next, r.ended])[0];
+    expect(seen("2026-08-20")).toEqual([last, later[2], false]);
+    // By then it should have come
+    expect(seen("2026-09-15")).toEqual([last, later[0], false]);
+    expect(seen("2026-11-15")).toEqual([last, later[0], true]);
+    // Each payment's account has its own
+    const two = [...rent, ...months(8, () => 12, "TV").map((x) => ({ ...x, day: addMonths(x.day, -4) }))];
+    expect(recurring(two, today, (x) => [{ from: "2025-01-01", to: x.who === "TV" ? today : "2026-08-20" }]).map((r) => [r.who, r.ended])).toEqual([["PALVELU OY", false], ["TV", true]]);
   });
   test("shopping isn't a contract, nor are two payments of the same kind", () => {
     const shopping = Array.from({ length: 60 }, (_, i) => p(addDays("2026-06-01", i * 3 + (i % 2)), 5 + ((i * 7919) % 60), "KAUPPA"));
@@ -101,5 +122,8 @@ test("the sums are the program's own, to the cent", () => {
 - “TV” 11.99 € every month since 2026-08-10, 9.99 € before (+20.0 %). Last 2026-12-10, next about 2027-01-10.
 Didn't come when they were due, so they may have ended:
 - “VANHA” 5.00 € every month. Last 2026-06-10.`);
+  const krona = recurring(months(12, () => 499, "GYM").map((x) => ({ ...x, currency: "SEK" })), today);
+  expect(recurringList(krona, { limit: 10, dearer: false })).toContain("1 recurring payment, judged by their rhythm: about 499.00 SEK a month, 5,988.00 SEK a year.");
+  expect(recurringList([...krona, ...list], { limit: 10, dearer: false })).toContain("3 recurring payments, judged by their rhythm: about 40.42 € and 499.00 SEK a month, 485.04 € and 5,988.00 SEK a year.");
   expect(recurringList(list, { limit: 1, dearer: true })).toMatch(/^2 recurring payments that became dearer.*\n- “KOTI”.*\n… 1 smaller ones\.$/);
 });

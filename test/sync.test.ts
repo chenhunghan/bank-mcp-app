@@ -1,8 +1,12 @@
 /** When the bank is asked, and what's done with its answers and its refusals. */
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { locked, thisComputer } from "../src/files.js";
+import { freshness, missing } from "../src/reports.js";
 import { LIMITS } from "../src/sync.js";
 import { addDays, dayOf } from "../src/units.js";
-import { AT_PAGE, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
+import type { FakeBank } from "./emulator/bank.js";
+import { AT_PAGE, BACK, connected, onDisk, parts, registered, temporaryFolder, UNKNOWN, until } from "./support/setup.js";
 
 const READS = /^\/accounts\//;
 const PAYMENTS = /\/transactions$/;
@@ -111,6 +115,184 @@ describe("after a consent", () => {
     expect(store.payments(1).length).toBeGreaterThan(150);
     const recent = bank.accounts[0]!.payments.filter((p) => !p.status && p.day >= addDays(back, 5));
     expect(store.payments(1, addDays(back, 5))).toHaveLength(recent.length);
+  });
+});
+
+describe("a long history that doesn't come whole", () => {
+  const says = ({ store, now }: Awaited<ReturnType<typeof parts>>) => missing([store.account(1)!], undefined, dayOf(now()), false);
+
+  test("the answers say so, and that a renewal can bring it, until it has", async () => {
+    let asked = 0;
+    const all = await connected({ before: (bank) => (bank.instead = (h) => (PAYMENTS.test(h.path) && ++asked > 3 ? { status: 500, body: '{"error":"ASPSP_ERROR"}' } : undefined)) });
+    const { bank, store, sync, pass, connect } = all;
+    expect(store.payments(1)).toHaveLength(200 - 2);
+    expect(says(all)).toEqual(["Not all payments have been fetched yet."]);
+    bank.instead = () => undefined;
+    pass(2);
+    await sync.ready();
+    const [{ from } = { from: "" }] = store.account(1)!.covered;
+    expect(says(all)).toEqual([`Payments from before ${from} aren't all here: the bank's long history broke off. Renewing the consent with bank_connect can bring them.`]);
+    expect(await connect()).toBe("done");
+    expect(says(all)).toEqual([`Payments begin on ${bank.accounts[0]!.payments.at(-1)!.day}: the bank gave none before.`]);
+  });
+
+  test("an empty one isn't believed: the next question asks for the last months", async () => {
+    const empty = { body: JSON.stringify({ transactions: [], continuation_key: null }) };
+    const all = await connected({ before: (bank) => (bank.instead = (h) => (PAYMENTS.test(h.path) ? empty : undefined)) });
+    const { bank, store, sync, pass, connect } = all;
+    expect(says(all)).toEqual(["Not all payments have been fetched yet."]);
+    bank.instead = () => undefined;
+    pass(4);
+    await sync.ready();
+    const back = addDays(dayOf(all.now()), -LIMITS.backDays);
+    expect(store.account(1)!.covered).toEqual([{ from: back, to: dayOf(all.now()) }]);
+    expect(says(all)[0]).toContain(`from before ${back} aren't all here`);
+    // Nor is it after a renewal, where there were payments
+    pass(24 * 40);
+    bank.instead = (h) => (PAYMENTS.test(h.path) && h.query.has("strategy") ? empty : undefined);
+    expect(await connect()).toBe("done");
+    pass(1);
+    await sync.ready();
+    expect(store.account(1)!.covered).toEqual([{ from: back, to: dayOf(all.now()) }]);
+  });
+
+  test("the bank's hour ends while a page is on its way: a short end isn't taken for the whole", async () => {
+    let asked = 0;
+    const all = await registered();
+    const { bank, setup, sync, store } = all;
+    // The computer sleeps, say
+    bank.instead = (h) => (PAYMENTS.test(h.path) && ++asked === 4 ? (all.pass(2), { body: JSON.stringify({ transactions: [], continuation_key: null }) }) : undefined);
+    await setup.start("Danske Bank", "en", AT_PAGE);
+    await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, AT_PAGE);
+    await sync.going();
+    expect(store.payments(1)).toHaveLength(200 - 2);
+    expect(says(all)).toEqual(["Not all payments have been fetched yet."]);
+    await sync.ready();
+    expect(says(all)[0]).toContain("aren't all here");
+  });
+
+  test("an account without any payments: nothing is said to be missing", async () => {
+    const all = await connected({ before: (bank) => (bank.accounts[0]!.payments = []) });
+    all.pass(4);
+    await all.sync.ready();
+    expect(says(all)[0]).toContain("the bank gave none before");
+  });
+});
+
+test("payments that can't be read are said to be missing until they can, also when the rest of a history doesn't come", async () => {
+  const unreadable = (b: FakeBank) => b.accounts[0]!.payments.filter((p) => !p.status && p.day < addDays(dayOf(Date.now()), -60) && p.day > addDays(dayOf(Date.now()), -70));
+  let amounts: string[] = [];
+  let asked = 0;
+  const { bank, store, sync, connect, pass, now } = await connected({
+    before: (b) => {
+      amounts = unreadable(b).map((p) => p.amount);
+      for (const p of unreadable(b)) p.amount = "?";
+      b.instead = (h) => (PAYMENTS.test(h.path) && ++asked > 3 ? { status: 500, body: '{"error":"ASPSP_ERROR"}' } : undefined);
+    },
+  });
+  const says = () => freshness(store.banks(), store.accounts(), now(), { fetching: false, refused: false, knowsVisitor: true }).filter((t) => t.includes("couldn't be read and"));
+  const told = [`${amounts.length} payments couldn't be read and are left out.`];
+  expect(amounts.length).toBeGreaterThan(1);
+  expect(says()).toEqual(told);
+  bank.instead = () => undefined;
+  // All months, then all of it, then the last days only
+  for (const again of [() => sync.ready(), connect, () => sync.ready()]) {
+    pass(4);
+    await again();
+    expect(says()).toEqual(told);
+  }
+  unreadable(bank).forEach((p, i) => (p.amount = amounts[i]!));
+  await connect();
+  expect(says()).toEqual([]);
+});
+
+test("on a computer, whoever else wants something from the bank gets a turn between two pages", async () => {
+  const folder = temporaryFolder();
+  // With two seconds of patience in place of a minute
+  const { bank, setup, store, sync } = await registered({ folder, place: { alone: (run) => locked(join(folder, "bank.lock"), run, 2000), turn: thisComputer(folder).turn! } });
+  bank.instead = async (h) => (PAYMENTS.test(h.path) ? void (await new Promise((r) => setTimeout(r, 300))) : undefined);
+  await setup.start("Danske Bank", "en", UNKNOWN);
+  await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, UNKNOWN);
+  await until("two pages", () => (store.note("job")?.items[0]?.pages ?? 0) >= 2);
+  expect(await setup.start("OP", "en", UNKNOWN)).toBe(true);
+  expect(store.note("job")).toBeDefined();
+  sync.stop();
+  await sync.going();
+});
+
+describe("while a long history is on its way", () => {
+  /** The first pages have come, and the rest waits */
+  async function halfway() {
+    const all = await connected({ place: { runs: { most: 4, again: () => undefined } } });
+    const { bank, store, setup, sync } = all;
+    expect(store.note("job")!.items[0]).toMatchObject({ account: 1, what: "payments", pages: 4 });
+    /** Those of a bank's first account */
+    const whole = bank.accounts[0]!.payments.filter((p) => !p.status).length;
+    const rest = async () => {
+      while (store.note("job")) await sync.run();
+    };
+    const connect = async (name: string) => {
+      await setup.start(name, "en", AT_PAGE);
+      const ended = await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, AT_PAGE);
+      await sync.going();
+      return ended;
+    };
+    return { ...all, whole, rest, connect, asked: () => bank.asks(PAYMENTS).map((h) => `${h.path} ${h.query.get("date_from")} ${h.query.get("continuation_key")}`) };
+  }
+
+  test("another bank is connected: it goes on from the same page", async () => {
+    const { store, connect, rest, whole, asked } = await halfway();
+    expect(await connect("OP")).toBe("done");
+    await rest();
+    expect(store.accounts().map((a) => [a.bank, a.covered.length])).toEqual([[1, 1], [1, 1], [2, 1], [2, 1]]);
+    expect(store.payments(1)).toHaveLength(whole);
+    expect(store.payments(3)).toHaveLength(whole);
+    expect(asked()).toHaveLength(new Set(asked()).size);
+  });
+
+  test("another bank's newest is wanted: it goes on from the same page", async () => {
+    const { store, setup, connect, rest, whole, asked, pass } = await halfway();
+    await connect("OP");
+    await rest();
+    pass(1);
+    await connect("Danske Bank");
+    expect(store.note("job")!.items.map((i) => store.account(i.account)!.bank)).toEqual([1, 1, 1, 1]);
+    const before = store.note("job")!.items[0]!;
+    expect(before.pages).toBeGreaterThan(0);
+    expect(await setup.refresh(2, AT_PAGE)).toBe(true);
+    expect(store.note("job")!.items.find((i) => i.account === before.account)).toMatchObject({ key: before.key, pages: before.pages });
+    await rest();
+    expect(store.payments(1)).toHaveLength(whole);
+    expect(asked()).toHaveLength(new Set(asked()).size);
+  });
+
+  test("it's given anew without the account, and the other ones are refused: what came of it stays", async () => {
+    const { bank, store, connect, rest } = await halfway();
+    bank.accounts[0]!.linked = false;
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { status: 429, body: JSON.stringify({ error: "ASPSP_RATE_LIMIT_EXCEEDED" }) } : undefined);
+    expect(await connect("Danske Bank")).toBe("done");
+    await rest();
+    expect(store.account(1)).toMatchObject({ current: false });
+    expect(store.payments(1)).toHaveLength(300 - 2);
+  });
+
+  test("it's given anew, and refused: what came stays", async () => {
+    const { bank, store, connect, rest } = await halfway();
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { status: 429, body: JSON.stringify({ error: "ASPSP_RATE_LIMIT_EXCEEDED" }) } : undefined);
+    expect(await connect("Danske Bank")).toBe("done");
+    await rest();
+    expect(store.payments(1)).toHaveLength(300 - 2);
+  });
+
+  test("the person registers anew: what came stays, also after the next consent", async () => {
+    const { bank, store, setup, connect, rest } = await halfway();
+    setup.restart();
+    const { name, text } = bank.register(BACK);
+    await setup.take(text, name, BACK);
+    bank.instead = (h) => (PAYMENTS.test(h.path) ? { status: 429, body: JSON.stringify({ error: "ASPSP_RATE_LIMIT_EXCEEDED" }) } : undefined);
+    expect(await connect("Danske Bank")).toBe("done");
+    await rest();
+    expect(store.payments(1)).toHaveLength(300 - 2);
   });
 });
 
@@ -302,4 +484,39 @@ test("the person disconnects while the bank answers: nothing is saved", async ()
   go();
   await Promise.all([asking, gone]);
   expect([store.accounts(), store.banks(), store.payments(1), store.note("job")]).toEqual([[], [], [], undefined]);
+});
+
+test("a renewal that brings less than an interrupted history had: older payments aren't said not to exist", async () => {
+  const { store } = await parts();
+  store.connected({ name: "OP", session: "s", until: 0, needs: [] }, [{ hash: "h", uid: "u", label: "Tili", kind: "Account", iban: undefined, currency: "EUR" }]);
+  const p = (day: string) => ({ day, amount: -1000, currency: "EUR", who: "KAUPPA" });
+  const came = (complete: boolean, ...days: string[]) => {
+    store.addPage(1, { booked: days.map(p), waiting: [], unread: [] });
+    return store.settle(1, Date.parse("2026-12-20T12:00:00Z"), complete);
+  };
+  const says = () => missing(store.accounts(), undefined, "2026-12-20", false).join();
+  came(false, "2026-06-10", "2026-03-10");
+  came(true, "2026-06-10");
+  expect(store.payments(1).map((x) => x.day)).toEqual(["2026-03-10", "2026-06-10"]);
+  expect(says()).toContain("from before 2026-06-10 aren't all here");
+  came(true, "2026-06-10", "2026-03-10");
+  expect(says()).toBe("Payments begin on 2026-03-10: the bank gave none before.");
+});
+
+test("those that couldn't be read are told also when the answer they came in isn't taken", async () => {
+  const { store } = await connected();
+  const [account] = store.accounts();
+  const today = dayOf(Date.now());
+  const saved = store.payments(account!.n);
+  const old = addDays(today, -200);
+  store.changeAccount(account!.n, (a) => void (a.unread = [old]));
+  const come = () => {
+    store.addPage(account!.n, { booked: [], waiting: [], unread: [addDays(today, -20)] });
+    return store.settle(account!.n, Date.now(), true, addDays(today, -90));
+  };
+  for (const _ of [1, 2]) {
+    expect(come()).toBe(false);
+    expect(store.account(account!.n)!.unread).toEqual([old, addDays(today, -20)]);
+  }
+  expect(store.payments(account!.n)).toEqual(saved);
 });

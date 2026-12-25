@@ -72,10 +72,10 @@ describe("payments", () => {
     const { booked, waiting, unread } = read(payment(), payment({ status: "PDNG", booking_date: null }), payment({ status: "SCHD", booking_date: null, value_date: "2027-01-02" }), payment({ status: "NEWS" }), payment({ status: "CNCL" }), payment({ status: "RJCT" }), payment({ status: undefined }));
     expect(booked).toHaveLength(1);
     expect(waiting.map((p) => [p.status, p.day])).toEqual([["PDNG", ""], ["SCHD", "2027-01-02"], ["NEWS", "2026-12-20"], ["OTHR", "2026-12-20"]]);
-    expect(unread).toBe(0);
+    expect(unread).toEqual([]);
   });
   test("counts those it can't read, and never guesses whether money went in or out", () => {
-    expect(read(payment({ credit_debit_indicator: null }), payment({ transaction_amount: { currency: "EUR", amount: "x" } }), payment({ booking_date: null }), "text", null)).toMatchObject({ booked: [], unread: 5 });
+    expect(read(payment({ credit_debit_indicator: null }), payment({ transaction_amount: { currency: "EUR", amount: "x" } }), payment({ booking_date: null }), "text", null)).toMatchObject({ booked: [], unread: ["2026-12-20", "2026-12-20", "", "", ""] });
   });
   test("a missing list is an error, not an empty one", () => {
     expect(() => readPayments({})).toThrow("no list of payments");
@@ -83,7 +83,7 @@ describe("payments", () => {
     expect(() => readBalances({ balances: [{ balance_amount: {} }] })).toThrow("balances without an amount");
     expect(() => readBanks({ message: "OK" })).toThrow("no list of banks");
     expect(() => readSession({ session_id: "x" })).toThrow("a consent without its accounts");
-    expect(readPayments({ transactions: [], continuation_key: null })).toEqual({ booked: [], waiting: [], unread: 0, key: undefined });
+    expect(readPayments({ transactions: [], continuation_key: null })).toEqual({ booked: [], waiting: [], unread: [], key: undefined });
   });
 });
 
@@ -92,6 +92,9 @@ test("accounts: only a private person's own, and never the holder's name", () =>
   const read = readSession({ session_id: "s", accounts: [account, { ...account, uid: "u2", identification_hash: "h2", usage: "ORGA" }, { ...account, uid: null }], access: { valid_until: "2027-01-01T00:00:00+00:00" } });
   expect(read).toEqual({ id: "s", until: Date.parse("2027-01-01"), business: 1, shut: 1, accounts: [{ hash: "h1", uid: "u1", label: "Arki", kind: "Current account", iban: "FI2112345600000785", currency: "EUR" }] });
   expect(JSON.stringify(read)).not.toContain("Testinen");
+  // One number in two currencies is two accounts
+  const two = readSession({ session_id: "s", accounts: [account, { ...account, uid: "u2", currency: "SEK" }, { ...account, uid: "u3" }] }).accounts;
+  expect(two.map((a) => [a.uid, a.hash, a.currency])).toEqual([["u3", "h1", "EUR"], ["u2", "h1", "SEK"]]);
 });
 
 describe("saying that the person is there", () => {

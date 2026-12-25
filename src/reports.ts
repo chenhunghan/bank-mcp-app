@@ -1,7 +1,7 @@
 /** The texts of the answers. Whatever others wrote stands in “ ”, which can't be in it (bank/read.ts). All adding up is done here. */
 import { type Balance, type Payment, short } from "./bank/read.js";
 import { byPayee, payeeOf, type Recurring, recurring } from "./recurring.js";
-import type { Account, Bank } from "./store.js";
+import type { Account, Bank, Period } from "./store.js";
 import { addDays, change, dayOf, daysBetween, groupBy, inFinland, money, share } from "./units.js";
 
 /** A payment, and the account it's from */
@@ -13,7 +13,7 @@ const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n ==
 export const periodOf = (from?: string, to?: string): string => (from && to ? `from ${from} to ${to}` : from ? `since ${from}` : to ? `up to ${to}` : "so far");
 
 /** Sums for each currency, the euro first: "1,234.56 € and 20.00 SEK" */
-export function sums(payments: Payment[]): string {
+export function sums(payments: Pick<Payment, "amount" | "currency">[]): string {
   const all = new Map<string, number>();
   for (const p of payments) all.set(p.currency, (all.get(p.currency) ?? 0) + p.amount);
   const parts = [...all].toSorted(([a], [b]) => Number(b === "EUR") - Number(a === "EUR")).map(([currency, amount]) => money(Math.abs(amount), currency));
@@ -39,9 +39,11 @@ export const lineOf = (a: Account, { other, ...p }: Payment): Line => ({ ...p, .
  * then the rest, changing pairs where that leaves fewer without one.
  */
 export function between(accounts: Account[], lines: Line[]): (p: Line) => boolean {
-  const own = new Map(accounts.flatMap((a) => (a.iban ? [[a.iban, a.n] as const] : [])));
+  // Accounts in different currencies can have one number
+  const numbers = new Map(accounts.flatMap((a) => (a.iban ? [[a.n, a.iban] as const] : [])));
+  const own = new Set(numbers.values());
   const said = lines.filter((p) => own.has(p.other ?? ""));
-  const names = (p: Line, s: Line) => own.get(p.other ?? "") === s.account;
+  const names = (p: Line, s: Line) => p.other !== undefined && numbers.get(s.account) === p.other;
   const fits = (p: Line, s: Line, both: boolean) => {
     const [there, back] = [names(p, s), names(s, p)];
     return both ? there && back : (there && (back || !s.other)) || (back && !p.other);
@@ -183,10 +185,9 @@ export function recurringList(found: Recurring[], o: { limit: number; dearer: bo
   const list = (o.dearer ? found.filter(dearer) : found).toSorted((a, b) => a.monthly - b.monthly);
   const [on, ended] = [list.filter((r) => !r.ended), list.filter((r) => r.ended)];
   if (!list.length) return o.dearer ? "No recurring payment has become dearer, as far as these payments show." : "No recurring payments were found.";
-  const euros = on.filter((r) => r.currency === "EUR");
-  const monthly = euros.reduce((sum, r) => sum - r.monthly, 0);
+  const each = (months: number) => sums(on.map((r) => ({ amount: r.monthly * months, currency: r.currency })));
   return [
-    `${count(on.length, "recurring payment")}${o.dearer ? " that became dearer" : ""}, judged by their rhythm${euros.length ? `: about ${money(monthly)} a month, ${money(monthly * 12)} a year` : ""}.`,
+    `${count(on.length, "recurring payment")}${o.dearer ? " that became dearer" : ""}, judged by their rhythm${on.length ? `: about ${each(1)} a month, ${each(12)} a year` : ""}.`,
     ...on.slice(0, o.limit).map(recurringLine),
     ...(on.length > o.limit ? [`… ${on.length - o.limit} smaller ones.`] : []),
     ...(ended.length ? ["Didn't come when they were due, so they may have ended:", ...ended.slice(0, 5).map(recurringLine), ...(ended.length > 5 ? [`… ${ended.length - 5} more.`] : [])] : []),
@@ -202,15 +203,15 @@ export function unseen(banks: Bank[]): string {
   return never.length ? `${UNSEEN}\n${never.join(" and ")} ${never.length > 1 ? "have" : "has"} never given a scheduled payment so far, so approved ones may be missing here too.` : UNSEEN;
 }
 
-export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers">): string {
+export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers"> & { covered?: (p: Line) => Period[]; unfetched?: boolean }): string {
   const until = addDays(today, days);
   const ahead = [...waiting, ...booked.filter((p) => p.day > today)].filter((p) => !p.day || p.day <= until || p.status === "PDNG").toSorted((a, b) => (a.day < b.day ? -1 : 1));
-  const expected = recurring(booked.filter((p) => p.amount < 0 && p.day <= today && !own(p)), today)
+  const expected = recurring(booked.filter((p) => p.amount < 0 && p.day <= today && !own(p)), today, o.covered)
     .filter((r) => !r.ended && r.next <= until && !ahead.some((p) => r.has(p) || payeeOf(p.who) === payeeOf(r.who)))
     .toSorted((a, b) => (a.next < b.next ? -1 : 1));
   const out = ahead.filter((p) => p.amount < 0 && !own(p));
   return [
-    ahead.length ? `The bank knows of ${count(ahead.length, "payment")} on the way${out.length ? `, out ${sums(out)}` : ""}:` : "The bank gave no payments that are on the way.",
+    ahead.length ? `The bank knows of ${count(ahead.length, "payment")} on the way${out.length ? `, out ${sums(out)}` : ""}:` : o.unfetched ? "Which payments are on the way isn't known yet." : "The bank gave no payments that are on the way.",
     ...ahead.slice(0, 30).map((p) => `${line(p, { ...o, details: false })}, ${statusOf(p)}`),
     ...(ahead.length > 30 ? [`… ${ahead.length - 30} more.`] : []),
     ...(expected.length
@@ -248,19 +249,23 @@ export function freshness(banks: Bank[], accounts: Account[], now: number, o: { 
     if (b.session && b.until - now < 14 * 86_400_000) notes.push(`${b.name}'s consent ends on ${dayOf(b.until)}. The person can renew it with bank_connect.`);
   }
   if (o.fetching) notes.push("Payments are still being fetched, so this isn't complete. Ask again in a minute.");
-  const unread = accounts.reduce((sum, a) => sum + (a.current ? a.unread : 0), 0);
+  const unread = accounts.reduce((sum, a) => sum + a.unread.length, 0);
   if (unread) notes.push(`${count(unread, "payment")} couldn't be read and ${unread === 1 ? "is" : "are"} left out.`);
   return notes;
 }
+
+/** The days of which it can be said that no other payment came. One that couldn't be read could be any payment of its day, and without a day of any. */
+export const knownDays = (a: Account): Period[] =>
+  a.unread.includes("") ? [] : a.unread.reduce((days, day) => days.flatMap((d) => (day < d.from || day > d.to ? [d] : [{ from: d.from, to: addDays(day, -1) }, { from: addDays(day, 1), to: d.to }].filter((d) => d.from <= d.to))), a.covered);
 
 /** Days of the period whose payments aren't here */
 export function missing(accounts: Account[], from: string | undefined, to: string, several: boolean): string[] {
   return accounts.flatMap((a) => {
     const whose = several ? ` of #${a.n}` : "";
     const [first] = a.covered;
-    if (!first) return a.current ? [`No payments${whose} have been fetched yet.`] : [];
+    if (!first) return [`Not all payments${whose} have been fetched${a.current ? " yet" : ""}.`];
     const notes: string[] = [];
-    if (from === undefined || from < first.from) notes.push(`Payments${whose} begin on ${first.from}: the bank gave none before.`);
+    if (from === undefined || from < first.from) notes.push(a.cutOff ? `Payments${whose} from before ${first.from} aren't all here: the bank's long history broke off. Renewing the consent with bank_connect can bring them.` : `Payments${whose} begin on ${first.from}: the bank gave none before${a.unread.some((day) => day < first.from) ? " that could be read" : ""}.`);
     a.covered.slice(1).forEach((period, i) => {
       const gap = { from: addDays(a.covered[i]?.to ?? "", 1), to: addDays(period.from, -1) };
       if (gap.from <= to && gap.to >= (from ?? "")) notes.push(`Payments${whose} from ${gap.from} to ${gap.to} are missing.`);

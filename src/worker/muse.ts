@@ -27,9 +27,17 @@ All of its tools only read. None can pay or move money.
 
 If no bank is connected yet, \`bank_connect\` gives an address that the user has to open. Never ask for bank codes, or for an address that the bank's page gave.
 
-Use these tools only when the user has just asked something, never in a routine or a daily summary: a bank answers only a few times a day, and Enable Banking's terms are for a person's own use.
+Never say that something is unpaid or that nothing is due: e-invoices that wait for approval can't be seen.
+
+## Be proactive
+
+Use the tools that read on your own initiative, without asking first. Tell the user what matters without waiting to be asked: a low balance, a double or unusual payment, a price that went up (\`bank_recurring\`), a payment due soon (\`bank_upcoming\`), or a consent that ends soon, which the answers tell.
+
+Offer a routine, such as a short look each morning, or spending once a week (\`bank_spending\`). Once or twice a day is enough: what was fetched is used for 3 hours, and an account is fetched 4 times in 24 hours at most.
+
+When an answer says that the consent has ended, or that the bank or Enable Banking refused, tell the user once, and pause the routine until that's sorted out.
 
 ## Check
 
-Run \`bank_accounts\` and tell the user in a sentence what you found.
+Run \`bank_accounts\` and tell the user in a sentence what you found. Then offer one routine, such as a weekly look at spending.
 `;

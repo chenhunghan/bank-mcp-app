@@ -154,10 +154,15 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   waits(await see(get("?show=disconnect&n=1"), w.disconnectWho("Danske Bank")), w.ending);
   // It can't be known that the consent has ended, and the page says so
   bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);
-  expect(await see(send({ action: "disconnect", n: "1" }), w.disconnected("Danske Bank"))).toContain("https://enablebanking.com/data-sharing-consents/");
+  expect(await see(send({ action: "disconnect", n: "1", bank: "Danske Bank" }), w.disconnected("Danske Bank"))).toContain("https://enablebanking.com/data-sharing-consents/");
   bank.instead = () => undefined;
   await see(get(""), w.yourBanksNone);
   await again();
+  // The same for the one that a renewal replaces
+  bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);
+  expect(await see(again(), w.done("Danske Bank"), { words: 60 })).toContain(w.oldNotEnded);
+  bank.instead = () => undefined;
+  expect(await see(again(), w.done("Danske Bank"), { words: 45 })).not.toContain(w.oldNotEnded);
 
   // The application is gone
   bank.instead = () => ({ status: 401, body: '{"error":"UNAUTHORIZED_ACCESS"}' });
@@ -170,9 +175,27 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   const gone = await see(send({ action: "delete" }), w.deleted);
   expect(gone).toContain(`https://enablebanking.com/cp/applications/${good.id}/remove`);
   expect(gone).toContain(which);
+  // One of the tries above got no answer, so the bank may have given one that nobody here knows of
+  expect(gone).toContain(w.notEnded);
+  expect(gone).toContain(w.alsoThereMore(false, good.id));
   // A page that was still open has nothing left to look at
   await see(form({ action: "look" }), w.mayThey, { words: 45 });
   await see(get(""), w.mayThey, { words: 45 });
+
+  // It says that the permissions are gone only when that was confirmed
+  await form(fileForm(good));
+  await again();
+  const sure = await see(send({ action: "delete" }), w.deleted);
+  expect(sure).toContain(w.alsoThereMore(true, good.id));
+  expect(sure).not.toContain(w.notEnded);
+  await form(fileForm(good));
+  await again();
+  bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);
+  const unsure = await see(send({ action: "delete" }), w.deleted);
+  expect(unsure).toContain(w.notEnded);
+  expect(unsure).toContain(w.alsoThereMore(false, good.id));
+  expect(unsure).not.toContain(w.alsoThereMore(true, good.id));
+  bank.instead = () => undefined;
 }
 
 /** The words of the other language that must not be on a page */

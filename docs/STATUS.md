@@ -29,7 +29,7 @@ The program doesn't guess: where it matters, it says what's missing.
 | Whether a payment keeps its mark, day and text between pending and booked | Goes by day and amount for the last days, and lets a complete answer replace what was there |
 | Whether every browser saves the key's file under its own name, as Enable Banking's page asks for | If the application's id isn't in the name, the page asks for it |
 | Which headers about the person each bank needs | Reads it from the list of banks. If something is missing, sends none |
-| Whether a question through an assistant is an "automated device" in Enable Banking's terms | Asks only when the person asks, 4 times a day at most without them |
+| Whether a question through an assistant, or a routine that the person has set up there, is an "automated device" in Enable Banking's terms | Does nothing by itself, and fetches an account 4 times in 24 hours at most without the person. The README says that it's unclear, and that the person decides |
 | Whether requests from Cloudflare's addresses are treated like others | If they're refused, it stops and says so |
 | Whether the names of the control panel's buttons are still the same: they're from its public pages | The pages name them in the control panel's own English |
 | How a card's payments come: with the account's, or as an account of their own | Shows each account by itself. Money between own accounts isn't counted twice when the bank gives the other account's number |

@@ -126,7 +126,8 @@ export class EnableBanking {
     // Their docs: go by the name of the error, not by the status
     if (answer.status >= 200 && answer.status < 300 && isObject(body) && !said) return body;
     const { status } = answer;
-    const why = WHY[said ?? ""] ?? (status === 401 || status === 403 ? "app" : status === 429 ? "limit" : status >= 500 ? "bank" : undefined);
+    // A web page isn't Enable Banking's answer: something before it stopped the question
+    const why = WHY[said ?? ""] ?? (status === 401 || status === 403 ? (isObject(body) ? "app" : "bank") : status === 429 ? "limit" : status >= 500 ? "bank" : undefined);
     const wait = Number(answer.retryAfter);
     if (why) throw new Refused(why, wait > 0 ? wait * 1000 : undefined);
     throw new Unexpected(`status ${status}${said ? `, ${said}` : isObject(body) ? "" : ", not JSON"}`);

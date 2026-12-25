@@ -233,6 +233,31 @@ describe("the tools", () => {
     expect(await tell("bank_connect")).toContain("The consent at “Danske Bank” has ended.");
   });
 
+  test("a firewall's page isn't Enable Banking saying that the key isn't accepted", async () => {
+    const { tell, pass, bank } = await ready();
+    const NO = "doesn't accept the application's key any more";
+    for (const status of [401, 403]) {
+      pass(25);
+      bank.instead = () => ({ status, body: "<html>Access denied</html>" });
+      const before = bank.heard.length;
+      expect(await tell("bank_accounts"), String(status)).not.toContain(NO);
+      // Each of the two accounts at most twice, and then nothing for a while
+      expect(bank.heard.length - before).toBeLessThanOrEqual(4);
+      const asked = bank.heard.length;
+      await tell("bank_accounts");
+      expect(bank.heard).toHaveLength(asked);
+      bank.instead = () => undefined;
+    }
+    for (const body of ['{"error":"UNAUTHORIZED_ACCESS"}', '{"message":"no"}']) {
+      pass(25);
+      bank.instead = () => ({ status: 401, body });
+      expect(await tell("bank_accounts"), body).toContain(NO);
+      bank.instead = () => undefined;
+      pass(25);
+      expect(await tell("bank_accounts")).not.toContain(NO);
+    }
+  });
+
   test("before anything has come from the bank, no answer says that there's nothing", async () => {
     const { tell, bank, pass, store } = await ready({ before: (b) => (b.instead = (h) => (/^\/accounts\//.test(h.path) ? { status: 500, body: '{"error":"ASPSP_ERROR"}' } : undefined)) });
     expect(await tell("bank_accounts")).toMatch(/current account: balance not fetched yet\n[^]*savings account: balance not fetched yet\nNot everything has been fetched yet\./);

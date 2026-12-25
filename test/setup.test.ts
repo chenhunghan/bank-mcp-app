@@ -41,6 +41,10 @@ describe("the application", () => {
     expect(bank.heard).toHaveLength(0);
     expect(await setup.check(BACK, "Virtanen")).toBe("not-an-id");
     expect(await setup.check(BACK, "11111111-2222-3333-4444-555555555555")).toBe("unknown");
+    // A firewall says nothing about the key
+    bank.instead = () => ({ status: 403, body: "<html></html>" });
+    expect(await setup.check(BACK, id)).toBe("silent");
+    bank.instead = () => undefined;
     expect(store.note("app")!.id).toBeUndefined();
     expect(await setup.check(BACK, ` bank-mcp-app (${id.toUpperCase()}) `)).toBe("active");
     expect(setup.registered()).toBe("yes");
@@ -259,6 +263,11 @@ describe("a consent", () => {
     bank.instead = (h) => (h.path === "/sessions" ? { status: 400, body: `{"error":"EXPIRED_AUTHORIZATION_CODE"}` } : undefined);
     expect(await setup.finish(back(bank.allowAt(await start())), UNKNOWN)).toBe("failed");
     expect(store.banks()).toEqual([]);
+    // The bank may have given that one, unlike the one before
+    const trying = store.note("trying")?.length ?? 0;
+    bank.instead = (h) => (h.path === "/sessions" ? { status: 403, body: "<html></html>" } : undefined);
+    expect(await setup.finish(back(bank.allowAt(await start())), UNKNOWN)).toBe("failed");
+    expect(store.note("trying")).toHaveLength(trying + 1);
   });
 
   test("without a linked account, or with a company's only: ended again at once", async () => {

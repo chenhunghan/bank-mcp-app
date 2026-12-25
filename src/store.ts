@@ -156,6 +156,9 @@ export class Store {
         if (!a.covered[0] || (oldest && oldest !== a.covered[0].from)) a.cutOff = true;
       });
     }
+    // Nor was it noted that a consent may have come that never got here
+    const open = this.note("open");
+    if (open?.used && (!open.outcome || open.outcome === "silent")) this.setNote("trying", [open.state]);
     this.db.version = 2;
   }
 

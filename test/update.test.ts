@@ -89,3 +89,14 @@ test("one that couldn't be read is still said to be missing, until a renewal bri
   await renew(w);
   expect(unread()).toBe(0);
 });
+
+test("a permission that 0.2.0 was just getting when it stopped: deleting everything doesn't say that all have ended", async () => {
+  for (const [how, sure] of [[{ used: true }, false], [{ used: true, outcome: "silent" }, false], [{ used: true, outcome: "done" }, true], [{}, true]] as const) {
+    const w = world("whole");
+    // As 0.2.0 wrote it
+    w.at.store.setNote("open", { bank: MINE, needs: [], state: "s", url: "https://bank.example/", ends: w.clock, until: w.clock, ...how });
+    (w as unknown as { db: { version: number } }).db.version = 1;
+    w.at = w.start();
+    expect(await w.at.setup.deleteAll(), JSON.stringify(how)).toBe(sure);
+  }
+});

@@ -231,7 +231,7 @@ export function createServer({ store, sync, place, wayIn, now = Date.now }: Part
     ({ days, account }) =>
       answer(async () => {
         const seen = await look({ account });
-        return told(seen, `${upcoming(seen.waiting, seen.booked, seen.own, seen.today, days, { several: seen.several, numbers: false, known: seen.known })}\n${unseen(seen.banks)}`);
+        return told(seen, `${upcoming(seen.waiting, seen.booked, seen.own, seen.today, days, { several: seen.several, numbers: false, known: seen.known, unfetched: seen.accounts.some((a) => a.current && !a.paymentsAt) })}\n${unseen(seen.banks)}`);
       }),
   );
 

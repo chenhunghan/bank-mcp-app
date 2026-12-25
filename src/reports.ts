@@ -203,7 +203,7 @@ export function unseen(banks: Bank[]): string {
   return never.length ? `${UNSEEN}\n${never.join(" and ")} ${never.length > 1 ? "have" : "has"} never given a scheduled payment so far, so approved ones may be missing here too.` : UNSEEN;
 }
 
-export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers"> & { known?: (p: Line) => string }): string {
+export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers"> & { known?: (p: Line) => string; unfetched?: boolean }): string {
   const until = addDays(today, days);
   const ahead = [...waiting, ...booked.filter((p) => p.day > today)].filter((p) => !p.day || p.day <= until || p.status === "PDNG").toSorted((a, b) => (a.day < b.day ? -1 : 1));
   const expected = recurring(booked.filter((p) => p.amount < 0 && p.day <= today && !own(p)), today, o.known)
@@ -211,7 +211,7 @@ export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => bool
     .toSorted((a, b) => (a.next < b.next ? -1 : 1));
   const out = ahead.filter((p) => p.amount < 0 && !own(p));
   return [
-    ahead.length ? `The bank knows of ${count(ahead.length, "payment")} on the way${out.length ? `, out ${sums(out)}` : ""}:` : "The bank gave no payments that are on the way.",
+    ahead.length ? `The bank knows of ${count(ahead.length, "payment")} on the way${out.length ? `, out ${sums(out)}` : ""}:` : o.unfetched ? "Which payments are on the way isn't known yet." : "The bank gave no payments that are on the way.",
     ...ahead.slice(0, 30).map((p) => `${line(p, { ...o, details: false })}, ${statusOf(p)}`),
     ...(ahead.length > 30 ? [`… ${ahead.length - 30} more.`] : []),
     ...(expected.length

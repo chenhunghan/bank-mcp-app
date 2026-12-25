@@ -231,6 +231,18 @@ describe("the tools", () => {
     expect(await tell("bank_connect")).toContain("The consent at “Danske Bank” has ended.");
   });
 
+  test("before anything has come from the bank, no answer says that there's nothing", async () => {
+    const { tell, bank, pass } = await ready({ before: (b) => (b.instead = (h) => (/^\/accounts\//.test(h.path) ? { status: 500, body: '{"error":"ASPSP_ERROR"}' } : undefined)) });
+    expect(await tell("bank_accounts")).toMatch(/current account: balance not fetched yet\n[^]*savings account: balance not fetched yet\nNot everything has been fetched yet\./);
+    for (const [tool, args] of [["bank_payments"], ["bank_spending"], ["bank_recurring"], ["bank_paid", { amount: 10 }]] as const) expect(await tell(tool, args), tool).toContain("Not all payments of #1 have been fetched yet.");
+    expect(await tell("bank_upcoming")).toMatch(/^Which payments are on the way isn't known yet\./);
+    // It gave them, and there are none
+    bank.instead = () => undefined;
+    for (const a of bank.accounts) a.payments = a.payments.filter((p) => !p.status);
+    pass(1);
+    expect(await tell("bank_upcoming")).toMatch(/^The bank gave no payments that are on the way\./);
+  });
+
   test("a rent isn't said to have stopped when only the consent has ended", async () => {
     const { tell, bank, pass, now } = await ready();
     for (const s of bank.sessions.values()) s.ended = "EXPIRED_SESSION";

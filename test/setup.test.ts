@@ -442,6 +442,21 @@ describe("what's kept", () => {
     expect(store.note("unended")).toBeUndefined();
   });
 
+  test("the earlier consent is noted together with its renewal, so it's known of even if the program stops right then", async () => {
+    const { bank, connect, store, sync } = await connected();
+    const before = store.banks()[0]!.session;
+    const { first } = sync;
+    let noted: unknown;
+    sync.first = (...args) => {
+      first.apply(sync, args);
+      // As soon as that's saved, before anything else goes on
+      queueMicrotask(() => (noted = [store.note("unended"), bank.asks(/^\/sessions\//, "DELETE").length]));
+    };
+    expect(await connect()).toBe("done");
+    expect(noted).toEqual([[before], 0]);
+    expect(store.note("unended")).toBeUndefined();
+  });
+
   test("a bank is forgotten at once, also when Enable Banking doesn't answer", async () => {
     const { bank, store, setup } = await connected();
     bank.instead = (h) => (h.method === "DELETE" ? "hang up" : undefined);

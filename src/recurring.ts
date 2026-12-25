@@ -1,6 +1,7 @@
 /** Finds payments that come again and again: subscriptions, insurance, rent, electricity. It's judged from the payments alone, so it can be wrong. */
 import { saysNoPayee } from "./bank/kinds.js";
 import type { Payment } from "./bank/read.js";
+import type { Period } from "./store.js";
 import { addDays, addMonths, daysBetween, groupBy, share } from "./units.js";
 
 interface Rhythm {
@@ -106,8 +107,8 @@ function contracts<T extends Payment>(payments: T[]): T[][] {
   return [...groups.values(), ...rest];
 }
 
-/** `payments`: those that went out, oldest first. `known`: the day that those of a payment's account are known up to. */
-export function recurring<T extends Payment>(payments: T[], today: string, known: (p: T) => string = () => today): Recurring[] {
+/** `payments`: those that went out, oldest first. `covered`: the days whose payments are known, of a payment's account. */
+export function recurring<T extends Payment>(payments: T[], today: string, covered: (p: T) => Period[] = () => [{ from: "", to: today }]): Recurring[] {
   const all = byPayee(payments).flatMap(({ who, payments, has }) => contracts(payments).map((group) => ({ who, group, has })));
   return all.flatMap(({ who, group, has }) => {
     const rhythm = rhythmOf(group);
@@ -123,7 +124,8 @@ export function recurring<T extends Payment>(payments: T[], today: string, known
     const nth = (n: number) => (rhythm.times > 12 ? addDays(last.day, n * (rhythm.times === 52 ? 7 : 14)) : addMonths(last.day, (n * 12) / rhythm.times));
     let next = nth(1);
     // Those since then may have come: nobody has looked
-    for (let n = 2; next > known(last) && next < today; n++) next = nth(n);
+    const known = covered(last);
+    for (let n = 2; next < today && !known.some((c) => c.from <= next && next <= c.to); n++) next = nth(n);
     return [
       {
         who,
@@ -134,7 +136,8 @@ export function recurring<T extends Payment>(payments: T[], today: string, known
         prices: fixed ? prices : undefined,
         last,
         next,
-        ended: daysBetween(last.day, known(last)) > rhythm.days[1] * 1.5,
+        // So many days in a row, all of them known, would have had one
+        ended: known.some((c) => daysBetween(c.from > last.day ? c.from : last.day, c.to) > rhythm.days[1] * 1.5),
         monthly: share(each * rhythm.times, 12),
       },
     ];

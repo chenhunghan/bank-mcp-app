@@ -1,7 +1,7 @@
 /** The texts of the answers. Whatever others wrote stands in “ ”, which can't be in it (bank/read.ts). All adding up is done here. */
 import { type Balance, type Payment, short } from "./bank/read.js";
 import { byPayee, payeeOf, type Recurring, recurring } from "./recurring.js";
-import type { Account, Bank } from "./store.js";
+import type { Account, Bank, Period } from "./store.js";
 import { addDays, change, dayOf, daysBetween, groupBy, inFinland, money, share } from "./units.js";
 
 /** A payment, and the account it's from */
@@ -203,10 +203,10 @@ export function unseen(banks: Bank[]): string {
   return never.length ? `${UNSEEN}\n${never.join(" and ")} ${never.length > 1 ? "have" : "has"} never given a scheduled payment so far, so approved ones may be missing here too.` : UNSEEN;
 }
 
-export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers"> & { known?: (p: Line) => string; unfetched?: boolean }): string {
+export function upcoming(waiting: Line[], booked: Line[], own: (p: Line) => boolean, today: string, days: number, o: Pick<ListOptions, "several" | "numbers"> & { covered?: (p: Line) => Period[]; unfetched?: boolean }): string {
   const until = addDays(today, days);
   const ahead = [...waiting, ...booked.filter((p) => p.day > today)].filter((p) => !p.day || p.day <= until || p.status === "PDNG").toSorted((a, b) => (a.day < b.day ? -1 : 1));
-  const expected = recurring(booked.filter((p) => p.amount < 0 && p.day <= today && !own(p)), today, o.known)
+  const expected = recurring(booked.filter((p) => p.amount < 0 && p.day <= today && !own(p)), today, o.covered)
     .filter((r) => !r.ended && r.next <= until && !ahead.some((p) => r.has(p) || payeeOf(p.who) === payeeOf(r.who)))
     .toSorted((a, b) => (a.next < b.next ? -1 : 1));
   const out = ahead.filter((p) => p.amount < 0 && !own(p));

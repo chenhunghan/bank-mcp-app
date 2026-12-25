@@ -203,6 +203,8 @@ export class Setup {
   private save(open: Open, session: ReturnType<typeof readSession>, visitor: Visitor): { before: string | undefined } {
     return this.store.whole(() => {
       const { n, before } = this.store.connected({ name: open.bank, session: session.id, until: session.until ?? open.ends, needs: open.needs }, session.accounts);
+      // Before anyone else can delete everything, who then has to know of it
+      if (before) this.noteUnended(before);
       this.sync.first(n, visitor);
       return { before };
     });
@@ -220,11 +222,12 @@ export class Setup {
 
   /** True when Enable Banking says that the consent has ended. It's asked once. */
   private async end(app: Known, session: string): Promise<boolean> {
-    this.unended((ids) => [...ids, session]);
+    this.noteUnended(session);
     const ended = await this.place.alone(() => this.bank.end(app, session)).then(() => true, (err: unknown) => err instanceof Refused && err.why === "ended");
     if (ended) this.unended((ids) => ids.filter((id) => id !== session));
     return ended;
   }
+  private noteUnended = (session: string): void => this.unended((ids) => [...ids.filter((id) => id !== session), session]);
   /** Which consents may go on at Enable Banking though nothing here uses them. Nothing is noted once everything is deleted. */
   private unended(change: (ids: string[]) => string[]): void {
     this.store.whole(() => {
@@ -237,6 +240,7 @@ export class Setup {
   /** Ends a bank's consent, and forgets everything from it: that at once, whatever Enable Banking says. */
   async disconnect(n: number): Promise<boolean> {
     const session = this.store.banks().find((b) => b.n === n)?.session;
+    if (session) this.noteUnended(session);
     this.store.forgetBank(n);
     return !session || this.end(this.known(), session);
   }

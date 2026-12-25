@@ -222,7 +222,9 @@ export class Sync {
           this.store.addPage(account.n, page);
           const goesOn = key !== undefined && key !== item.key && item.pages + 1 < LIMITS.pages;
           if (goesOn) return this.next(item, { ...item, key, pages: item.pages + 1, tries: 0 });
-          if (!this.store.settle(account.n, this.now(), key === undefined, item.from)) this.fail(account.n, "odd");
+          // Once its time is over, a bank may say that the long history ends where the last months do
+          const whole = key === undefined && !(item.from === undefined && this.late(job, item));
+          if (!this.store.settle(account.n, this.now(), whole, item.from)) this.fail(account.n, "odd");
           this.next(item);
         });
       }

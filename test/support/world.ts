@@ -12,6 +12,7 @@ import { missing } from "../../src/reports.js";
 import { Setup } from "../../src/setup.js";
 import { Store } from "../../src/store.js";
 import { Sync } from "../../src/sync.js";
+import { Tell } from "../../src/tell.js";
 import { addDays, dayOf } from "../../src/units.js";
 import { type FakeAccount, FakeBank, type Heard, type Reply } from "../emulator/bank.js";
 import type { FakePayment } from "../emulator/payments.js";
@@ -181,7 +182,8 @@ export class World {
 
   does(what: unknown): void {
     if (!(what instanceof Promise)) return;
-    const done = what.catch((err: unknown) => void this.wrong.push(err)).finally(() => this.doing.delete(done));
+    // Without a key or a bank there's nothing to do, and the person is told so
+    const done = what.catch((err: unknown) => void (err instanceof Tell || this.wrong.push(err))).finally(() => this.doing.delete(done));
     this.doing.add(done);
   }
   /** Until nothing is on its way any more */

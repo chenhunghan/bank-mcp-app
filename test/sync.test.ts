@@ -156,6 +156,21 @@ describe("a long history that doesn't come whole", () => {
     expect(store.account(1)!.covered).toEqual([{ from: back, to: dayOf(all.now()) }]);
   });
 
+  test("the bank's hour ends while a page is on its way: a short end isn't taken for the whole", async () => {
+    let asked = 0;
+    const all = await registered();
+    const { bank, setup, sync, store } = all;
+    // The computer sleeps, say
+    bank.instead = (h) => (PAYMENTS.test(h.path) && ++asked === 4 ? (all.pass(2), { body: JSON.stringify({ transactions: [], continuation_key: null }) }) : undefined);
+    await setup.start("Danske Bank", "en", AT_PAGE);
+    await setup.finish(new URL(bank.allowAt(setup.waiting()!.url)).searchParams, AT_PAGE);
+    await sync.going();
+    expect(store.payments(1)).toHaveLength(200 - 2);
+    expect(says(all)).toEqual(["Not all payments have been fetched yet."]);
+    await sync.ready();
+    expect(says(all)[0]).toContain("aren't all here");
+  });
+
   test("an account without any payments: nothing is said to be missing", async () => {
     const all = await connected({ before: (bank) => (bank.accounts[0]!.payments = []) });
     all.pass(4);

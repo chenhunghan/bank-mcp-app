@@ -95,6 +95,8 @@ export interface Open {
   /** Whether something came back. It's good once, so it's noted before it's sent on */
   used?: true;
   outcome?: string;
+  /** Enable Banking didn't confirm that the consent which this one replaces has ended */
+  left?: true;
 }
 
 interface Notes {

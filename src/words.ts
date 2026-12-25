@@ -165,9 +165,11 @@ const en = {
   deleted: "Everything is deleted here",
   /** HTML */
   notEnded: `Enable Banking didn't confirm that the permission has ended. ${link(CONSENTS, "End it there yourself")}.`,
+  /** HTML */
+  oldNotEnded: `Enable Banking didn't confirm that the earlier permission has ended. ${link(CONSENTS, "End it there yourself")}.`,
   alsoThere: "Is it gone at Enable Banking too?",
   /** HTML */
-  alsoThereMore: (id?: string) => `The permissions are. ${id ? `The application whose id begins with <b>${startOf(id)}</b> stays until you ${link(`${PANEL}/${id}/remove`, "remove it there")}.` : `An application stays until you remove it on ${link(PANEL, "their page")}: its menu has <b>Remove</b>.`}`,
+  alsoThereMore: (confirmed: boolean, id?: string) => `${confirmed ? "The permissions are. " : ""}${id ? `The application whose id begins with <b>${startOf(id)}</b> stays until you ${link(`${PANEL}/${id}/remove`, "remove it there")}.` : `An application stays until you remove it on ${link(PANEL, "their page")}: its menu has <b>Remove</b>.`}`,
   refusedTitle: "Your key isn't accepted any more",
   refusedMore: "Enable Banking may have removed your application. Your saved payments stay when you register a new one.",
   registerAgain: "Register again",
@@ -311,8 +313,9 @@ const fi: BankWords = {
   deleteWhy: "Luvat päättyvät. Tallennetut tapahtumat ja avaimesi poistetaan täältä. Myöhemmin sinun pitäisi rekisteröityä uudelleen.",
   deleted: "Kaikki on poistettu täältä",
   notEnded: `Enable Banking ei vahvistanut, että lupa on päättynyt. ${link(CONSENTS, "Päätä se siellä itse")}.`,
+  oldNotEnded: `Enable Banking ei vahvistanut, että aiempi lupa on päättynyt. ${link(CONSENTS, "Päätä se siellä itse")}.`,
   alsoThere: "Onko se poissa myös Enable Bankingista?",
-  alsoThereMore: (id) => `Luvat ovat. ${id ? `Sovellus, jonka tunnisteen alku on <b>${startOf(id)}</b>, pysyy, kunnes ${link(`${PANEL}/${id}/remove`, "poistat sen siellä")}.` : `Sovellus pysyy, kunnes poistat sen ${link(PANEL, "heidän sivullaan")}: sen valikossa on <b>Remove</b>.`}`,
+  alsoThereMore: (confirmed, id) => `${confirmed ? "Luvat ovat. " : ""}${id ? `Sovellus, jonka tunnisteen alku on <b>${startOf(id)}</b>, pysyy, kunnes ${link(`${PANEL}/${id}/remove`, "poistat sen siellä")}.` : `Sovellus pysyy, kunnes poistat sen ${link(PANEL, "heidän sivullaan")}: sen valikossa on <b>Remove</b>.`}`,
   refusedTitle: "Avaintasi ei enää hyväksytä",
   refusedMore: "Enable Banking on ehkä poistanut sovelluksesi. Tallennetut tapahtumasi säilyvät, kun rekisteröit uuden.",
   registerAgain: "Rekisteröidy uudelleen",

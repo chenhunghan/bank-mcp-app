@@ -167,9 +167,12 @@ export class Setup {
     return this.finishing.finally(() => (this.finishing = undefined));
   }
   private outcome(state: string, outcome: Ended): Ended {
-    const now = this.store.note("open");
-    if (now?.state === state) this.store.setNote("open", { ...now, outcome });
+    this.note(state, { outcome });
     return outcome;
+  }
+  private note(state: string, more: Pick<Open, "outcome" | "left">): void {
+    const now = this.store.note("open");
+    if (now?.state === state) this.store.setNote("open", { ...now, ...more });
   }
 
   private async trade(open: Open, code: string, visitor: Visitor): Promise<Ended> {
@@ -186,7 +189,7 @@ export class Setup {
         return !wanted ? "failed" : session.business ? "business" : "none";
       }
       // One consent for each bank is enough
-      if (saved.before) await this.end(app, saved.before);
+      if (saved.before && !(await this.end(app, saved.before))) this.note(open.state, { left: true });
       void this.sync.run().catch(() => undefined);
       return "done";
     } catch (err) {

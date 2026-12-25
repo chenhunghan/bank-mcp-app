@@ -158,6 +158,11 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   bank.instead = () => undefined;
   await see(get(""), w.yourBanksNone);
   await again();
+  // The same for the one that a renewal replaces
+  bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);
+  expect(await see(again(), w.done("Danske Bank"), { words: 60 })).toContain(w.oldNotEnded);
+  bank.instead = () => undefined;
+  expect(await see(again(), w.done("Danske Bank"), { words: 45 })).not.toContain(w.oldNotEnded);
 
   // The application is gone
   bank.instead = () => ({ status: 401, body: '{"error":"UNAUTHORIZED_ACCESS"}' });
@@ -170,9 +175,20 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   const gone = await see(send({ action: "delete" }), w.deleted);
   expect(gone).toContain(`https://enablebanking.com/cp/applications/${good.id}/remove`);
   expect(gone).toContain(which);
+  expect(gone).toContain(w.alsoThereMore(true, good.id));
   // A page that was still open has nothing left to look at
   await see(form({ action: "look" }), w.mayThey, { words: 45 });
   await see(get(""), w.mayThey, { words: 45 });
+
+  // Then it doesn't say that the permissions are gone
+  await form(fileForm(good));
+  await again();
+  bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);
+  const unsure = await see(send({ action: "delete" }), w.deleted);
+  expect(unsure).toContain(w.notEnded);
+  expect(unsure).toContain(w.alsoThereMore(false, good.id));
+  expect(unsure).not.toContain(w.alsoThereMore(true, good.id));
+  bank.instead = () => undefined;
 }
 
 /** The words of the other language that must not be on a page */

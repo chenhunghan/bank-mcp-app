@@ -13,7 +13,7 @@ const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n ==
 export const periodOf = (from?: string, to?: string): string => (from && to ? `from ${from} to ${to}` : from ? `since ${from}` : to ? `up to ${to}` : "so far");
 
 /** Sums for each currency, the euro first: "1,234.56 € and 20.00 SEK" */
-export function sums(payments: Payment[]): string {
+export function sums(payments: Pick<Payment, "amount" | "currency">[]): string {
   const all = new Map<string, number>();
   for (const p of payments) all.set(p.currency, (all.get(p.currency) ?? 0) + p.amount);
   const parts = [...all].toSorted(([a], [b]) => Number(b === "EUR") - Number(a === "EUR")).map(([currency, amount]) => money(Math.abs(amount), currency));
@@ -185,10 +185,9 @@ export function recurringList(found: Recurring[], o: { limit: number; dearer: bo
   const list = (o.dearer ? found.filter(dearer) : found).toSorted((a, b) => a.monthly - b.monthly);
   const [on, ended] = [list.filter((r) => !r.ended), list.filter((r) => r.ended)];
   if (!list.length) return o.dearer ? "No recurring payment has become dearer, as far as these payments show." : "No recurring payments were found.";
-  const euros = on.filter((r) => r.currency === "EUR");
-  const monthly = euros.reduce((sum, r) => sum - r.monthly, 0);
+  const each = (months: number) => sums(on.map((r) => ({ amount: r.monthly * months, currency: r.currency })));
   return [
-    `${count(on.length, "recurring payment")}${o.dearer ? " that became dearer" : ""}, judged by their rhythm${euros.length ? `: about ${money(monthly)} a month, ${money(monthly * 12)} a year` : ""}.`,
+    `${count(on.length, "recurring payment")}${o.dearer ? " that became dearer" : ""}, judged by their rhythm${on.length ? `: about ${each(1)} a month, ${each(12)} a year` : ""}.`,
     ...on.slice(0, o.limit).map(recurringLine),
     ...(on.length > o.limit ? [`… ${on.length - o.limit} smaller ones.`] : []),
     ...(ended.length ? ["Didn't come when they were due, so they may have ended:", ...ended.slice(0, 5).map(recurringLine), ...(ended.length > 5 ? [`… ${ended.length - 5} more.`] : [])] : []),

@@ -113,5 +113,8 @@ test("the sums are the program's own, to the cent", () => {
 - “TV” 11.99 € every month since 2026-08-10, 9.99 € before (+20.0 %). Last 2026-12-10, next about 2027-01-10.
 Didn't come when they were due, so they may have ended:
 - “VANHA” 5.00 € every month. Last 2026-06-10.`);
+  const krona = recurring(months(12, () => 499, "GYM").map((x) => ({ ...x, currency: "SEK" })), today);
+  expect(recurringList(krona, { limit: 10, dearer: false })).toContain("1 recurring payment, judged by their rhythm: about 499.00 SEK a month, 5,988.00 SEK a year.");
+  expect(recurringList([...krona, ...list], { limit: 10, dearer: false })).toContain("3 recurring payments, judged by their rhythm: about 40.42 € and 499.00 SEK a month, 485.04 € and 5,988.00 SEK a year.");
   expect(recurringList(list, { limit: 1, dearer: true })).toMatch(/^2 recurring payments that became dearer.*\n- “KOTI”.*\n… 1 smaller ones\.$/);
 });

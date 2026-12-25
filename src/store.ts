@@ -245,9 +245,10 @@ export class Store {
     });
   }
 
-  /** Forgets one bank and everything from it, also a new consent that's just coming. */
-  forgetBank(n: number): void {
-    this.whole(() => {
+  /** Forgets one bank and everything from it, also a new consent that's just coming. `first` runs in the same step, before that: another process could change something in between. */
+  forgetBank<T>(n: number, first: () => T): T {
+    const result = this.whole(() => {
+      const result = first();
       const open = this.note("open");
       // One that the person is still giving at the bank's page is meant for later
       if (open?.used && this.banks().some((b) => b.n === n && b.name === open.bank)) this.setNote("open", undefined);
@@ -259,14 +260,19 @@ export class Store {
       const job = this.note("job");
       const items = job?.items.filter((i) => !gone.some((a) => a.n === i.account)) ?? [];
       this.setNote("job", job && items.length ? { ...job, items } : undefined);
+      return result;
     });
     this.db.scrub();
+    return result;
   }
-  forgetAll(): void {
-    this.whole(() => {
+  forgetAll<T>(first: () => T): T {
+    const result = this.whole(() => {
+      const result = first();
       for (const table of ["notes", "banks", "accounts", "months", "pages"]) this.db.run(`DELETE FROM ${table}`);
+      return result;
     });
     this.db.scrub();
+    return result;
   }
 
   // Payments
@@ -308,9 +314,9 @@ export class Store {
       this.savePayments(account, payments);
       this.changeAccount(account, (a) => {
         if (complete && fine) {
-          if (from === undefined) delete a.cutOff;
-          // There were some after all
-          else if (!a.covered.length && came.booked.length) a.cutOff = true;
+          // Some that an earlier one brought are older than this one goes, or there were some after all
+          if (from === undefined ? payments.some((p) => p.day < (covered[0]?.from ?? "")) : !a.covered.length && came.booked.length > 0) a.cutOff = true;
+          else if (from === undefined) delete a.cutOff;
         }
         a.covered = covered;
         a.unread = stillUnread(a.unread, came.unread, { ...fetched, complete: complete && fine });

@@ -2,7 +2,12 @@
 import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { type NotAKey, Passes, readKey } from "../src/bank/app.js";
+import type { Known } from "../src/bank/client.js";
+import type { Visitor } from "../src/bank/presence.js";
+import { readSession } from "../src/bank/read.js";
+import type { Database } from "../src/database.js";
 import { OPEN_MS } from "../src/setup.js";
+import type { Open, Store } from "../src/store.js";
 import { type FakeBank, pair } from "./emulator/bank.js";
 import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN, until } from "./support/setup.js";
 
@@ -357,6 +362,121 @@ describe("a consent", () => {
     expect(store.accounts()).toHaveLength(4);
     await setup.disconnect(1);
     expect(store.accounts().map((a) => a.bank)).toEqual([2, 2]);
+  });
+});
+
+describe("two processes on one computer, the other one always just before a step of the first", () => {
+  /** Runs `other` before the nth time that this one looks at what's saved or changes it. False when it doesn't come to that */
+  function before(store: Store, nth: number, other: () => void): () => boolean {
+    const db = (store as unknown as { db: Database }).db;
+    const { all, run, whole } = db;
+    let [left, inside] = [nth, false];
+    const step = () => {
+      if (!inside && left-- === 0) other();
+    };
+    db.all = (...args) => (step(), all(...args));
+    db.run = (...args) => (step(), run(...args));
+    db.whole = (work) => {
+      step();
+      const was = inside;
+      inside = true;
+      try {
+        return whole(work);
+      } finally {
+        inside = was;
+      }
+    };
+    return () => left < 0;
+  }
+  const alive = (bank: FakeBank) => [...bank.sessions].filter(([, s]) => !s.ended).map(([id]) => id);
+  const kept = (store: Store) => [...store.banks().flatMap((b) => b.session ?? []), ...(store.note("unended") ?? [])];
+  /** Whether Enable Banking confirms that a consent has ended */
+  for (const confirms of [true, false]) {
+    const world = async () => {
+      const all = await connected({ before: (b) => b.accounts.forEach((a) => (a.payments = a.payments.slice(0, 2))) });
+      const other = await parts({ folder: all.folder, bank: all.bank });
+      // What's fetched afterwards makes no difference here
+      all.sync.run = other.sync.run = async () => undefined;
+      await all.setup.start("Danske Bank", "en", UNKNOWN);
+      const allowed = back(all.bank.allowAt(all.setup.waiting()!.url));
+      if (!confirms) all.bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);
+      return { ...all, other, allowed };
+    };
+
+    test(`a renewal comes in, and the other disconnects or deletes${confirms ? "" : ", and nothing is confirmed"}`, async () => {
+      for (const what of ["disconnect", "deleteAll"] as const) {
+        for (let nth = 0; ; nth++) {
+          const { bank, setup, store, other, allowed } = await world();
+          let gone: Promise<boolean> | undefined;
+          let used = false;
+          const did = before(store, nth, () => {
+            used = other.store.note("open")?.used === true;
+            gone = what === "disconnect" ? other.setup.disconnect(1) : other.setup.deleteAll();
+          });
+          const ended = await setup.finish(allowed, UNKNOWN);
+          const [came, sure] = [did(), await gone];
+          if (!came) break;
+          const at = `${what}, step ${nth}: ${ended}`;
+          if (what === "deleteAll") {
+            expect([other.store.note("app"), other.store.banks(), other.store.note("open"), other.store.note("trying"), other.store.note("unended")], at).toEqual([undefined, [], undefined, undefined, undefined]);
+            if (sure) expect(alive(bank), at).toEqual([]);
+          } else {
+            // One that comes back after that is the person's latest word
+            if (used) expect(other.store.banks(), at).toEqual([]);
+            expect(alive(bank).filter((id) => !kept(other.store).includes(id)), at).toEqual([]);
+            if (sure && used) expect(alive(bank).filter((id) => !other.store.note("unended")?.includes(id)), at).toEqual([]);
+          }
+          expect(other.store.note("trying"), at).toBeUndefined();
+        }
+      }
+    });
+
+    test(`the person disconnects or deletes, and the other saves a renewal${confirms ? "" : ", and nothing is confirmed"}`, async () => {
+      for (const what of ["disconnect", "deleteAll"] as const) {
+        for (let nth = 0; ; nth++) {
+          const { bank, setup, store, other, allowed } = await world();
+          // The bank has answered the other one, which has only to save it
+          const steps = other.setup as unknown as { claim: (state: string, code: string) => { open: Open; app: Known }; came: (open: Open, app: Known, session: ReturnType<typeof readSession>, visitor: Visitor) => { saved?: object } };
+          const { open, app } = steps.claim(allowed.get("state")!, allowed.get("code")!);
+          const session = readSession(await other.api.session(app, allowed.get("code")!, undefined));
+          let saved: object | undefined;
+          const did = before(store, nth, () => ({ saved } = steps.came(open, app, session, UNKNOWN)));
+          const sure = await (what === "disconnect" ? setup.disconnect(1) : setup.deleteAll());
+          if (!did()) break;
+          const at = `${what}, step ${nth}, ${saved ? "saved" : "not saved"}`;
+          expect(other.store.banks(), at).toEqual([]);
+          // What wasn't saved is ended by the other one, which goes on after this
+          const left = alive(bank).filter((id) => saved || id !== session.id);
+          if (what === "disconnect") expect(left.filter((id) => !kept(other.store).includes(id)), at).toEqual([]);
+          else {
+            if (sure) expect(alive(bank), at).toEqual([]);
+            expect([other.store.note("open"), other.store.note("trying"), other.store.note("unended")], at).toEqual([undefined, undefined, undefined]);
+          }
+        }
+      }
+    });
+  }
+
+  test("everything is deleted, and registered anew: what the first one still ends isn't noted there", async () => {
+    const { bank, setup, store, other, allowed, good } = await (async () => {
+      const all = await registered();
+      await all.setup.start("Danske Bank", "en", UNKNOWN);
+      return { ...all, good: all.bank.register(BACK, { key: 1 }), other: await parts({ folder: all.folder, bank: all.bank }), allowed: back(all.bank.allowAt(all.setup.waiting()!.url)) };
+    })();
+    let go = () => {};
+    const open = new Promise<void>((done) => (go = done));
+    bank.instead = async (h) => {
+      if (h.path === "/sessions") await open;
+      return h.method === "DELETE" ? { status: 500 } : undefined;
+    };
+    const finishing = setup.finish(allowed, UNKNOWN);
+    await until("the bank to be asked", () => bank.asks(/^\/sessions$/, "POST").length === 1);
+    expect(await other.setup.deleteAll()).toBe(false);
+    const taken = other.setup.take(good.text, good.name, BACK);
+    go();
+    expect([await finishing, await taken]).toEqual(["failed", "active"]);
+    expect([store.note("trying"), store.note("unended")]).toEqual([undefined, undefined]);
+    expect(await other.setup.deleteAll()).toBe(true);
   });
 });
 

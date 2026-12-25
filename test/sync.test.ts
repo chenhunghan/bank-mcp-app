@@ -486,6 +486,23 @@ test("the person disconnects while the bank answers: nothing is saved", async ()
   expect([store.accounts(), store.banks(), store.payments(1), store.note("job")]).toEqual([[], [], [], undefined]);
 });
 
+test("a renewal that brings less than an interrupted history had: older payments aren't said not to exist", async () => {
+  const { store } = await parts();
+  store.connected({ name: "OP", session: "s", until: 0, needs: [] }, [{ hash: "h", uid: "u", label: "Tili", kind: "Account", iban: undefined, currency: "EUR" }]);
+  const p = (day: string) => ({ day, amount: -1000, currency: "EUR", who: "KAUPPA" });
+  const came = (complete: boolean, ...days: string[]) => {
+    store.addPage(1, { booked: days.map(p), waiting: [], unread: [] });
+    return store.settle(1, Date.parse("2026-12-20T12:00:00Z"), complete);
+  };
+  const says = () => missing(store.accounts(), undefined, "2026-12-20", false).join();
+  came(false, "2026-06-10", "2026-03-10");
+  came(true, "2026-06-10");
+  expect(store.payments(1).map((x) => x.day)).toEqual(["2026-03-10", "2026-06-10"]);
+  expect(says()).toContain("from before 2026-06-10 aren't all here");
+  came(true, "2026-06-10", "2026-03-10");
+  expect(says()).toBe("Payments begin on 2026-03-10: the bank gave none before.");
+});
+
 test("those that couldn't be read are told also when the answer they came in isn't taken", async () => {
   const { store } = await connected();
   const [account] = store.accounts();

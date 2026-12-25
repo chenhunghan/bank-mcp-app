@@ -91,7 +91,7 @@ test("one that couldn't be read is still said to be missing, until a renewal bri
 });
 
 test("a permission that 0.2.0 was just getting when it stopped: deleting everything doesn't say that all have ended", async () => {
-  for (const [how, sure] of [[{ used: true }, false], [{ used: true, outcome: "silent" }, false], [{ used: true, outcome: "done" }, true], [{}, true]] as const) {
+  for (const [how, sure] of [[{ used: true }, false], [{ used: true, outcome: "silent" }, false], [{ used: true, outcome: "failed" }, false], [{ used: true, outcome: "done" }, true], [{}, true]] as const) {
     const w = world("whole");
     // As 0.2.0 wrote it
     w.at.store.setNote("open", { bank: MINE, needs: [], state: "s", url: "https://bank.example/", ends: w.clock, until: w.clock, ...how });

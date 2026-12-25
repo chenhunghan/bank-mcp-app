@@ -1,5 +1,6 @@
 /** When the bank is asked, and what's done with its answers and its refusals. */
 import { describe, expect, test } from "vitest";
+import { missing } from "../src/reports.js";
 import { LIMITS } from "../src/sync.js";
 import { addDays, dayOf } from "../src/units.js";
 import { AT_PAGE, BACK, connected, onDisk, parts, registered, UNKNOWN } from "./support/setup.js";
@@ -111,6 +112,52 @@ describe("after a consent", () => {
     expect(store.payments(1).length).toBeGreaterThan(150);
     const recent = bank.accounts[0]!.payments.filter((p) => !p.status && p.day >= addDays(back, 5));
     expect(store.payments(1, addDays(back, 5))).toHaveLength(recent.length);
+  });
+});
+
+describe("a long history that doesn't come whole", () => {
+  const says = ({ store, now }: Awaited<ReturnType<typeof parts>>) => missing([store.account(1)!], undefined, dayOf(now()), false);
+
+  test("the answers say so, and that a renewal can bring it, until it has", async () => {
+    let asked = 0;
+    const all = await connected({ before: (bank) => (bank.instead = (h) => (PAYMENTS.test(h.path) && ++asked > 3 ? { status: 500, body: '{"error":"ASPSP_ERROR"}' } : undefined)) });
+    const { bank, store, sync, pass, connect } = all;
+    expect(store.payments(1)).toHaveLength(200 - 2);
+    expect(says(all)).toEqual(["Not all payments have been fetched yet."]);
+    bank.instead = () => undefined;
+    pass(2);
+    await sync.ready();
+    const [{ from } = { from: "" }] = store.account(1)!.covered;
+    expect(says(all)).toEqual([`Payments from before ${from} aren't all here: the bank's long history broke off. Renewing the consent with bank_connect can bring them.`]);
+    expect(await connect()).toBe("done");
+    expect(says(all)).toEqual([`Payments begin on ${bank.accounts[0]!.payments.at(-1)!.day}: the bank gave none before.`]);
+  });
+
+  test("an empty one isn't believed: the next question asks for the last months", async () => {
+    const empty = { body: JSON.stringify({ transactions: [], continuation_key: null }) };
+    const all = await connected({ before: (bank) => (bank.instead = (h) => (PAYMENTS.test(h.path) ? empty : undefined)) });
+    const { bank, store, sync, pass, connect } = all;
+    expect(says(all)).toEqual(["Not all payments have been fetched yet."]);
+    bank.instead = () => undefined;
+    pass(4);
+    await sync.ready();
+    const back = addDays(dayOf(all.now()), -LIMITS.backDays);
+    expect(store.account(1)!.covered).toEqual([{ from: back, to: dayOf(all.now()) }]);
+    expect(says(all)[0]).toContain(`from before ${back} aren't all here`);
+    // Nor is it after a renewal, where there were payments
+    pass(24 * 40);
+    bank.instead = (h) => (PAYMENTS.test(h.path) && h.query.has("strategy") ? empty : undefined);
+    expect(await connect()).toBe("done");
+    pass(1);
+    await sync.ready();
+    expect(store.account(1)!.covered).toEqual([{ from: back, to: dayOf(all.now()) }]);
+  });
+
+  test("an account without any payments: nothing is said to be missing", async () => {
+    const all = await connected({ before: (bank) => (bank.accounts[0]!.payments = []) });
+    all.pass(4);
+    await all.sync.ready();
+    expect(says(all)[0]).toContain("the bank gave none before");
   });
 });
 

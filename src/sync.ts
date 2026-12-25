@@ -9,7 +9,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { type EnableBanking, type Known, type Presence, Refused } from "./bank/client.js";
 import { presenceOf, type Visitor } from "./bank/presence.js";
 import { readBalances, readPayments } from "./bank/read.js";
-import { merge } from "./merge.js";
 import type { Place } from "./place.js";
 import type { Account, Bank, Item, Job, Store } from "./store.js";
 import { Tell } from "./tell.js";
@@ -222,7 +221,7 @@ export class Sync {
           this.store.addPage(account.n, page);
           const goesOn = key !== undefined && key !== item.key && item.pages + 1 < LIMITS.pages;
           if (goesOn) return this.next(item, { ...item, key, pages: item.pages + 1, tries: 0 });
-          if (!this.settle(item, key === undefined)) this.fail(account.n, "odd");
+          if (!this.store.settle(account.n, this.now(), key === undefined, item.from)) this.fail(account.n, "odd");
           this.next(item);
         });
       }
@@ -235,13 +234,9 @@ export class Sync {
   private presence(bank: Bank | undefined): Presence | undefined {
     return bank && this.visitor && this.visitor.until > this.now() ? presenceOf(this.visitor.who, bank.needs) : undefined;
   }
-  private settle(item: Pick<Item, "account" | "from">, complete: boolean): boolean {
-    const at = this.now();
-    return this.store.settle(item.account, at, (saved, { booked }, covered) => merge(saved, covered, { booked, from: item.from, today: dayOf(at), complete }), complete);
-  }
   /** What has come of an account's payments is kept, though the rest doesn't come: a bank may not give it again. */
   private keep(account: number): void {
-    this.settle({ account, from: undefined }, false);
+    this.store.settle(account, this.now(), false);
   }
   /** Takes an item off the job, or puts another one in its place. As the job is now: a bank may have been disconnected meanwhile. */
   private next(item: Item, instead?: Item): void {

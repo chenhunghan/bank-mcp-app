@@ -43,9 +43,11 @@ export function merge(saved: Payment[], covered: Period[], { booked, from, today
   const came = (booked[0]?.day ?? "") > (booked.at(-1)?.day ?? "") ? booked.toReversed() : booked;
   if (!complete) return { payments: union(saved, came), covered, fine: true };
   const first = came.reduce((min, p) => (p.day < min ? p.day : min), "9999");
-  const start = from ?? (came.length ? first : today);
+  // Nothing at all says nothing about any day. Where there were payments, it's a failure that looks like an answer
+  if (from === undefined && !came.length) return { payments: saved, covered, fine: !saved.length };
+  const start = from ?? first;
   const edge = addDays(start, EDGE_DAYS);
-  // An empty answer for days that had payments is a failure that looks like an answer
+  // So it is for days that had some
   if (!came.length && saved.some((p) => p.day >= edge && p.day <= today)) return { payments: saved, covered, fine: false };
   // One that leaves out the first of them goes less far back than was asked for
   const cut = saved.some((p) => p.day >= edge && p.day < first) ? addDays(first, 1) : edge;

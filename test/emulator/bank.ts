@@ -21,7 +21,7 @@ export interface Heard {
   body: Record<string, any>;
   at: number;
 }
-interface Reply {
+export interface Reply {
   status?: number;
   body?: string;
   headers?: Record<string, string>;
@@ -39,6 +39,9 @@ export interface FakeAccount {
   details: string | null;
   product: string | null;
   usage: "PRIV" | "ORGA";
+  currency?: string;
+  /** The only bank that has it. Missing: whichever is asked */
+  bank?: string;
   /** Whether the person linked it to the application */
   linked: boolean;
   balances: { type: string; amount: string; day?: string | null }[];
@@ -145,12 +148,16 @@ export class FakeBank {
     const url = new URL(req.url ?? "/", `https://${req.headers.host}`);
     const text = Buffer.concat(chunks).toString();
     const heard: Heard = { method: req.method ?? "", host: url.host, path: url.pathname, query: url.searchParams, headers: req.headers, body: text ? JSON.parse(text) : {}, at: this.now() };
-    this.heard.push(heard);
-    const reply = (await this.instead(heard)) ?? this.reply(heard);
+    const reply = await this.answer(heard);
     if (reply === "hang up") return void req.socket.destroy();
     res.writeHead(reply.status ?? 200, { "Content-Type": "application/json", ...reply.headers });
     res.end(reply.body ?? "");
   };
+
+  async answer(heard: Heard): Promise<Reply | "hang up"> {
+    this.heard.push(heard);
+    return (await this.instead(heard)) ?? this.reply(heard);
+  }
 
   async start(): Promise<this> {
     this.server = createServer(this.handle);
@@ -217,11 +224,11 @@ export class FakeBank {
       const code = this.codes.get(h.body["code"]);
       this.codes.delete(h.body["code"]);
       if (!code || code.app !== id) return refuse("WRONG_AUTHORIZATION_CODE");
-      const session: Session = { id: randomUUID(), bank: code.bank, until: code.until, at: this.now(), accounts: new Map(this.accounts.filter((a) => a.linked).map((a) => [randomUUID(), a])) };
+      const session: Session = { id: randomUUID(), bank: code.bank, until: code.until, at: this.now(), accounts: new Map(this.accounts.filter((a) => a.linked && (a.bank ?? code.bank) === code.bank).map((a) => [randomUUID(), a])) };
       this.sessions.set(session.id, session);
       return json({
         session_id: session.id,
-        accounts: [...session.accounts].map(([uid, a]) => ({ account_id: { iban: a.iban, other: null }, all_account_ids: [{ identification: a.iban, scheme_name: "IBAN", issuer: null }], account_servicer: { bic_fi: "XXXXFIHH" }, name: "Testi Testinen", details: a.details, usage: a.usage, cash_account_type: a.type, product: a.product, currency: "EUR", psu_status: "Account Holder", credit_limit: null, uid, identification_hash: a.hash, identification_hashes: [a.hash] })),
+        accounts: [...session.accounts].map(([uid, a]) => ({ account_id: { iban: a.iban, other: null }, all_account_ids: [{ identification: a.iban, scheme_name: "IBAN", issuer: null }], account_servicer: { bic_fi: "XXXXFIHH" }, name: "Testi Testinen", details: a.details, usage: a.usage, cash_account_type: a.type, product: a.product, currency: a.currency ?? "EUR", psu_status: "Account Holder", credit_limit: null, uid, identification_hash: a.hash, identification_hashes: [a.hash] })),
         aspsp: { name: code.bank, country: "FI" },
         psu_type: "personal",
         access: { valid_until: code.until, balances: true, transactions: true },
@@ -247,7 +254,7 @@ export class FakeBank {
       if (this.asked.filter((a) => a.what === same).length >= this.perDay) return refuse("ASPSP_RATE_LIMIT_EXCEEDED", 429);
       this.asked.push({ what: same, at: this.now() });
     }
-    if (kind === "balances") return json({ balances: account.balances.map((b) => ({ name: b.type === "ITAV" ? "Available" : "Booked", balance_amount: { currency: "EUR", amount: b.amount }, balance_type: b.type, last_change_date_time: null, reference_date: b.day ?? null, last_committed_transaction: null })) });
+    if (kind === "balances") return json({ balances: account.balances.map((b) => ({ name: b.type === "ITAV" ? "Available" : "Booked", balance_amount: { currency: account.currency ?? "EUR", amount: b.amount }, balance_type: b.type, last_change_date_time: null, reference_date: b.day ?? null, last_committed_transaction: null })) });
 
     const oldest = addDays(dayOf(this.now()), this.now() - session.at < HOUR ? -5000 : -90);
     const from = h.query.get("date_from");

@@ -59,6 +59,13 @@ describe("putting new payments beside the saved ones", () => {
     expect(merge([p("2026-12-18", -5)], [], { booked: [p("2026-12-20"), p("2026-12-18", -5)], from: undefined, today, complete: false })).toMatchObject({ payments: [p("2026-12-18", -5), p("2026-12-20")], covered: [], fine: true });
   });
 
+  test("nothing at all, from as far back as there is, says nothing about any day", () => {
+    const empty = { booked: [], from: undefined, today, complete: true };
+    expect(merge([], [], empty)).toEqual({ payments: [], covered: [], fine: true });
+    // Where there were payments, it can't be right
+    expect(merge([p("2026-10-01")], covered, empty)).toEqual({ payments: [p("2026-10-01")], covered, fine: false });
+  });
+
   test("history begins where the bank's does", () => {
     expect(merge([], [], { booked: [p("2025-02-03"), p("2026-12-20")], from: undefined, today, complete: true }).covered).toEqual([{ from: "2025-02-03", to: today }]);
   });

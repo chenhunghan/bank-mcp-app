@@ -258,9 +258,9 @@ export function missing(accounts: Account[], from: string | undefined, to: strin
   return accounts.flatMap((a) => {
     const whose = several ? ` of #${a.n}` : "";
     const [first] = a.covered;
-    if (!first) return a.current ? [`No payments${whose} have been fetched yet.`] : [];
+    if (!first) return [`Not all payments${whose} have been fetched${a.current ? " yet" : ""}.`];
     const notes: string[] = [];
-    if (from === undefined || from < first.from) notes.push(`Payments${whose} begin on ${first.from}: the bank gave none before.`);
+    if (from === undefined || from < first.from) notes.push(a.cutOff ? `Payments${whose} from before ${first.from} aren't all here: the bank's long history broke off. Renewing the consent with bank_connect can bring them.` : `Payments${whose} begin on ${first.from}: the bank gave none before.`);
     a.covered.slice(1).forEach((period, i) => {
       const gap = { from: addDays(a.covered[i]?.to ?? "", 1), to: addDays(period.from, -1) };
       if (gap.from <= to && gap.to >= (from ?? "")) notes.push(`Payments${whose} from ${gap.from} to ${gap.to} are missing.`);

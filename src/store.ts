@@ -246,12 +246,14 @@ export class Store {
   }
 
   /** Forgets one bank and everything from it, also a new consent that's just coming. `first` runs in the same step, before that: another process could change something in between. */
-  forgetBank<T>(n: number, first: () => T): T {
+  forgetBank<T>(n: number, name: string | undefined, first: (bank: Bank) => T): T | undefined {
     const result = this.whole(() => {
-      const result = first();
+      const bank = this.banks().find((b) => b.n === n);
+      if (!bank || (name !== undefined && bank.name !== name)) return undefined;
+      const result = first(bank);
       const open = this.note("open");
       // One that the person is still giving at the bank's page is meant for later
-      if (open?.used && this.banks().some((b) => b.n === n && b.name === open.bank)) this.setNote("open", undefined);
+      if (open?.used && bank.name === open.bank) this.setNote("open", undefined);
       const gone = this.accounts().filter((a) => a.bank === n);
       for (const a of gone) {
         for (const [table, column] of [["accounts", "n"], ["months", "account"], ["pages", "account"]]) this.db.run(`DELETE FROM ${table} WHERE ${column} = ?`, a.n);

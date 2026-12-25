@@ -457,6 +457,21 @@ describe("two processes on one computer, the other one always just before a step
     });
   }
 
+  test("the person disconnects one, and the other puts another bank in its place: that one stays", async () => {
+    for (let nth = 0; ; nth++) {
+      const { bank, setup, store, folder } = await connected({ before: (b) => b.accounts.forEach((a) => (a.payments = a.payments.slice(0, 2))) });
+      const other = await parts({ folder, bank });
+      const did = before(store, nth, () => {
+        void other.setup.disconnect(1);
+        other.store.connected({ name: "OP", session: "op", until: Date.now() + 86_400_000, needs: [] }, []);
+      });
+      await setup.disconnect(1, "Danske Bank");
+      if (!did()) break;
+      expect(other.store.banks(), `step ${nth}`).toMatchObject([{ n: 1, name: "OP", session: "op" }]);
+      expect(bank.asks(/^\/sessions\/op$/, "DELETE"), `step ${nth}`).toEqual([]);
+    }
+  });
+
   test("everything is deleted, and registered anew: what the first one still ends isn't noted there", async () => {
     const { bank, setup, store, other, allowed, good } = await (async () => {
       const all = await registered();

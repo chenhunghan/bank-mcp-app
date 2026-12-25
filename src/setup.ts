@@ -266,14 +266,14 @@ export class Setup {
     });
   }
   private sessions = (): string[] => this.store.banks().flatMap((b) => b.session ?? []);
-  /** Ends a bank's consent, and forgets everything from it: that at once, whatever Enable Banking says. */
-  async disconnect(n: number): Promise<boolean> {
-    const { session, app } = this.store.forgetBank(n, () => {
-      const session = this.store.banks().find((b) => b.n === n)?.session;
-      if (session) this.mark("unended", session, true);
-      return { session, app: session && this.known() };
+  /** Ends a bank's consent, and forgets everything from it: that at once, whatever Enable Banking says. Not when another bank has the number by now: `name` says which one is meant. */
+  async disconnect(n: number, name?: string): Promise<boolean> {
+    const gone = this.store.forgetBank(n, name, ({ session }) => {
+      if (!session) return undefined;
+      this.mark("unended", session, true);
+      return { session, app: this.known() };
     });
-    return !session || !app || this.end(app, session);
+    return !gone || this.end(gone.app, gone.session);
   }
   /** Ends every consent, and deletes everything, the key too. Also those that weren't confirmed before: they're asked for once more. False when it isn't certain that all have ended. */
   async deleteAll(): Promise<boolean> {

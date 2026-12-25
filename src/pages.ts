@@ -236,7 +236,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       case "disconnect": {
         const bank = bankOf(sent.get("n"));
         // A number is used again: on a page that was open for long, it can be another bank's by now
-        return bank && bank.name === sent.get("bank") ? gone(w.disconnected(bank.name), await setup.disconnect(bank.n)) : to(ask.to(""));
+        return bank && bank.name === sent.get("bank") ? gone(w.disconnected(bank.name), await setup.disconnect(bank.n, bank.name)) : to(ask.to(""));
       }
       case "delete": {
         const app = id();

@@ -235,7 +235,8 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
       }
       case "disconnect": {
         const bank = bankOf(sent.get("n"));
-        return bank ? gone(w.disconnected(bank.name), await setup.disconnect(bank.n)) : to(ask.to(""));
+        // A number is used again: on a page that was open for long, it can be another bank's by now
+        return bank && bank.name === sent.get("bank") ? gone(w.disconnected(bank.name), await setup.disconnect(bank.n)) : to(ask.to(""));
       }
       case "delete": {
         const app = id();
@@ -268,7 +269,7 @@ export async function bankPages(setup: Setup, store: Store, ask: Ask): Promise<R
     }
     const bank = bankOf(ask.query.get("n"));
     if (bank && wanted === "bank") return one(bank);
-    if (bank && wanted === "disconnect") return sure(w.disconnectWho(bank.name), w.disconnectWhy, "disconnect", w.disconnect, at("bank", { n: String(bank.n) }), { n: String(bank.n) });
+    if (bank && wanted === "disconnect") return sure(w.disconnectWho(bank.name), w.disconnectWhy, "disconnect", w.disconnect, at("bank", { n: String(bank.n) }), { n: String(bank.n), bank: bank.name });
     return all();
   } catch (err) {
     if (err instanceof Refused && err.why === "app") return refused();

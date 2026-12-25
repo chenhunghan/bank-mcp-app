@@ -231,7 +231,7 @@ describe("a bank is connected only by the owner", () => {
     await at.connectBank();
     const client = await at.assistant();
     await until("everything to be fetched", async () => (await call(client, "bank_payments")).startsWith(at.bank.all));
-    await at.send("/bank", { action: "disconnect", n: "1" });
+    await at.send("/bank", { action: "disconnect", n: "1", bank: "Danske Bank" });
     expect(await call(client, "bank_payments")).toContain("No bank is connected yet");
     expect(await title(at.get("/bank"))).toBe(w.yourBanksNone);
     await at.send("/bank", { action: "delete" });

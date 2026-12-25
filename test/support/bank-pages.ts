@@ -154,7 +154,7 @@ export async function everyBankPage(walk: Walk): Promise<void> {
   waits(await see(get("?show=disconnect&n=1"), w.disconnectWho("Danske Bank")), w.ending);
   // It can't be known that the consent has ended, and the page says so
   bank.instead = (h) => (h.method === "DELETE" ? { status: 500 } : undefined);
-  expect(await see(send({ action: "disconnect", n: "1" }), w.disconnected("Danske Bank"))).toContain("https://enablebanking.com/data-sharing-consents/");
+  expect(await see(send({ action: "disconnect", n: "1", bank: "Danske Bank" }), w.disconnected("Danske Bank"))).toContain("https://enablebanking.com/data-sharing-consents/");
   bank.instead = () => undefined;
   await see(get(""), w.yourBanksNone);
   await again();

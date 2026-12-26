@@ -291,13 +291,16 @@ describe("a consent", () => {
   test("a new one takes the old one's place: accounts keep their numbers and history, and the old consent is ended", async () => {
     const { bank, store, connect, pass } = await connected();
     const before = store.accounts();
+    // 24 months of them, or 25 when today is their day
+    const kept = store.payments(2).length;
+    expect(kept).toBeGreaterThanOrEqual(24);
     pass(24 * 100);
     bank.accounts[1]!.linked = false;
     expect(await connect()).toBe("done");
     const after = store.accounts();
     expect(after.map((a) => [a.n, a.hash, a.current])).toEqual([[1, "hash-salary", true], [2, "hash-savings", false]]);
     expect(after[0]!.uid).not.toBe(before[0]!.uid);
-    expect(store.payments(2)).toHaveLength(24);
+    expect(store.payments(2)).toHaveLength(kept);
     expect([...bank.sessions.values()].map((s) => s.ended)).toEqual(["CLOSED_SESSION", undefined]);
     expect(store.banks()).toHaveLength(1);
   });
@@ -508,7 +511,10 @@ describe("what's kept", () => {
   test("nothing readable on the disk: no key, consent, account, name, amount or bank", async () => {
     const { folder, store, bank } = await connected();
     const disk = onDisk(folder);
-    for (const text of ["Danske", "PILVI", "KULMAKAUPPA", "FI21", "0785", "Käyttötili", "890000", "hash-salary", "PRIVATE KEY", store.banks()[0]!.session!, store.accounts()[0]!.uid, [...bank.applications.keys()][0]!]) expect(disk).not.toContain(text);
+    // Four characters can come up in what's sealed by chance, but hardly in two of them
+    const another = onDisk((await connected()).folder);
+    for (const text of ["FI21", "0785"]) expect(disk.includes(text) && another.includes(text), text).toBe(false);
+    for (const text of ["Danske", "PILVI", "KULMAKAUPPA", "FI2112345600000785", "Käyttötili", "890000", "hash-salary", "PRIVATE KEY", store.banks()[0]!.session!, store.accounts()[0]!.uid, [...bank.applications.keys()][0]!]) expect(disk).not.toContain(text);
     expect(disk).toContain("sealed");
   });
 

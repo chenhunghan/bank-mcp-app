@@ -67,9 +67,12 @@ describe("the tools", () => {
     const { tell, today, bank } = await ready();
     const from = addMonths(today, -3);
     const answer = await tell("bank_payments", { search: "säästö", from });
-    expect(answer).toMatch(/^3 payments since \S+: out 0\.00 €, in 0\.00 €; 3 between own accounts, not counted\./);
+    // One on the 26th of each month: on that day both ends of the three months have one
+    const n = bank.accounts[1]!.payments.filter((p) => p.day >= from).length;
+    expect(n).toBe(today.endsWith("-26") ? 4 : 3);
+    expect(answer).toMatch(new RegExp(`^${n} payments since \\S+: out 0\\.00 €, in 0\\.00 €; ${n} between own accounts, not counted\\.`));
     const spent = await tell("bank_spending", { from });
-    expect(spent).toMatch(/Not counted: 600\.00 € moved between own accounts\./);
+    expect(spent).toContain(`Not counted: ${n * 200}.00 € moved between own accounts.`);
     expect(spent).not.toContain("OMA SÄÄSTÖ");
     const cents = bank.accounts[0]!.payments.filter((p) => !p.status && p.day >= from && p.amount.startsWith("-") && p.account !== SAVINGS_ACCOUNT).reduce((sum, p) => sum - Math.round(Number(p.amount) * 100), 0);
     expect(spent.replaceAll(",", "")).toContain(`Out ${(cents / 100).toFixed(2)} €`);
@@ -81,7 +84,8 @@ describe("the tools", () => {
     // Only the salary was earned, and a cent from a stranger
     const cents = bank.accounts[0]!.payments.filter((p) => p.day >= from && !p.amount.startsWith("-")).reduce((sum, p) => sum + Math.round(Number(p.amount) * 100), 0);
     expect(await tell("bank_spending", { from })).toContain(`, in ${money(cents * 10)} from`);
-    expect(await tell("bank_payments", { from, account: 2 })).toMatch(/^3 payments since \S+: out 0\.00 €, in 0\.00 €; 3 between own accounts, not counted\./);
+    const n = bank.accounts[1]!.payments.filter((p) => p.day >= from).length;
+    expect(await tell("bank_payments", { from, account: 2 })).toMatch(new RegExp(`^${n} payments since \\S+: out 0\\.00 €, in 0\\.00 €; ${n} between own accounts, not counted\\.`));
   });
 
   test("a bank that names the account itself as the other side doesn't hide what was spent", async () => {
@@ -108,7 +112,8 @@ describe("the tools", () => {
     const { tell, today } = await ready();
     const answer = await tell("bank_spending");
     expect(answer).toContain(`from ${addMonths(today, -11).slice(0, 7)}-01 to ${today}.\nBy month:\n- ${today.slice(0, 7)}`);
-    expect(answer).toContain("“KOTIPESÄ ASUNNOT OY” 10,680.00 €, 12 times");
+    // The rent goes on the 2nd: on the 1st, this month's hasn't gone yet
+    expect(answer).toContain(today.endsWith("-01") ? "“KOTIPESÄ ASUNNOT OY” 9,790.00 €, 11 times" : "“KOTIPESÄ ASUNNOT OY” 10,680.00 €, 12 times");
     const one = await tell("bank_spending", { search: "puhelin", from: addMonths(today, -2), to: today });
     expect(one).toMatch(/^Out (49\.80|74\.70) €, in 0\.00 €/);
     expect(one).not.toContain("Most went to");
@@ -300,6 +305,11 @@ describe("the tools", () => {
       expect(text).toContain(`${LIMITS.perDay} times in 24 hours`);
       expect(text).toContain("Never say that something is unpaid or that nothing is due");
     }
+    const guide = museGuide("https://bank.example");
+    const { tools } = await client.listTools();
+    // The server gives the list of tools: one in the guide misses what an update adds, and so does an allow-list
+    expect(tools.filter(({ name }) => guide.includes(name))).toEqual([]);
+    expect(guide).not.toMatch(/allow-?list|\ballow\s+(?:these|it|them|all|the)\b|allowed for good/i);
     expect(/^Be proactive.*$/m.exec(instructions)![0].split(" ").length).toBeLessThanOrEqual(60);
   });
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.3.1...bank-mcp-app-v0.3.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **muse:** leave the list of tools to the server ([#12](https://github.com/chenhunghan/bank-mcp-app/issues/12)) ([f113eeb](https://github.com/chenhunghan/bank-mcp-app/commit/f113eebdfd039e7b59f72dcede6f99ff5742757b))
+
 ## [0.3.1](https://github.com/chenhunghan/bank-mcp-app/compare/bank-mcp-app-v0.3.0...bank-mcp-app-v0.3.1) (2026-12-25)
 
 

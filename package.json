@@ -1,6 +1,6 @@
 {
   "name": "bank-mcp-app",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Ask your own AI assistant about your own bank accounts in Finland: balances, payments, spending and recurring bills. Read-only, through Enable Banking, with an MCP server in your own Cloudflare account or on your own computer. Unofficial.",
   "keywords": [

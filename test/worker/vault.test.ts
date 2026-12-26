@@ -90,7 +90,7 @@ describe("keys", () => {
     expect(KEYS.box("payments").open(sealed)).toBe("secret");
     expect(KEYS.box("app").open(sealed)).toBeUndefined();
     expect(new Keys("l".repeat(32)).box("payments").open(sealed)).toBeUndefined();
-    expect(KEYS.box("payments").open(`${sealed.slice(0, -2)}AA`)).toBeUndefined();
+    expect(KEYS.box("payments").open(`${sealed.slice(0, -2)}${sealed.endsWith("AA") ? "BB" : "AA"}`)).toBeUndefined();
     expect(KEYS.box("payments").open("")).toBeUndefined();
     expect(KEYS.box("payments").seal("secret")).not.toBe(sealed);
     expect(() => new Keys("k".repeat(31))).toThrow("at least 32");
